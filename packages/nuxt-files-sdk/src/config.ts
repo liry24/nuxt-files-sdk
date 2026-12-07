@@ -80,7 +80,7 @@ type EntryCheck<T> = T extends { adapter: infer A extends StorageAdapter }
     : never
 type StorageCheck<T> = T extends null | undefined
     ? T
-    : T extends { adapter: unknown }
+    : T extends { adapter: StorageAdapter }
       ? EntryCheck<T>
       : T extends Record<string, unknown>
         ? { [K in keyof T]: EntryCheck<T[K]> }
@@ -157,7 +157,7 @@ export type StorageBranches<T> =
     | OverrideStorage<[StorageOf<T>] extends [never] ? {} : StorageOf<T>, EnvironmentStorage<T>>
 export type StorageNames<T> =
     StorageBranches<T> extends infer S
-        ? S extends { adapter: unknown }
+        ? S extends { adapter: StorageAdapter }
             ? never
             : S extends object
               ? Extract<keyof S, string>

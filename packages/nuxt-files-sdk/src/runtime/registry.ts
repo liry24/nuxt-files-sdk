@@ -37,7 +37,7 @@ export type FilesForStorage<T> = T extends { adapter: ProviderSlug | ((...args: 
     : never
 
 type SingleEntry<C> = Extract<StorageBranches<C>, { adapter: ProviderSlug | ((...args: never[]) => Adapter) }>
-type NamedSet<C> = Exclude<StorageBranches<C>, { adapter: unknown }>
+type NamedSet<C> = Exclude<StorageBranches<C>, { adapter: ProviderSlug | ((...args: never[]) => Adapter) }>
 
 type NamedEntry<C, Name extends PropertyKey> =
     NamedSet<C> extends infer S ? (S extends object ? (Name extends keyof S ? S[Name] : never) : never) : never
