@@ -97,3 +97,7 @@ test('watchFiles immediately schedules a refresh when a file changed since initi
         await rm(directory, { recursive: true, force: true })
     }
 })
+
+test('developmentConfigCurrent rejects empty hash maps', () => {
+    expect(developmentConfigCurrent({})).toBe(false)
+})
