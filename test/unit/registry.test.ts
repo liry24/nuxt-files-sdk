@@ -11,7 +11,7 @@ import { afterAll, describe, expect, test, vi } from 'vite-plus/test'
 
 import { defineFilesConfig, type FilesPluginContext } from '../../packages/nuxt-files-sdk/src/config'
 import { syncFiles, transferFiles, useServerFiles } from '../../packages/nuxt-files-sdk/src/runtime'
-import { configureFiles } from '../../packages/nuxt-files-sdk/src/runtime/internal'
+import { configureFiles, getFiles } from '../../packages/nuxt-files-sdk/src/runtime/internal'
 import { FilesRegistry, type FilesProviderFactories } from '../../packages/nuxt-files-sdk/src/runtime/registry'
 
 const factories: FilesProviderFactories = { fs }
@@ -335,4 +335,18 @@ describe('FilesRegistry', () => {
         await bridgeCalled.promise
         expect(order).toEqual(['user', 'bridge'])
     })
+})
+
+test('shares process-local registry state through a global Symbol.for slot across module instances', () => {
+    const slot = Symbol.for('nuxt-files-sdk.registry-state')
+    const previous: unknown = Reflect.get(globalThis, slot)
+    try {
+        Reflect.deleteProperty(globalThis, slot)
+        configureFiles({ storage: { adapter: 'memory' } }, { factories: { memory } })
+        expect(Reflect.get(globalThis, slot)).toBeDefined()
+        expect(getFiles()).toBeDefined()
+    } finally {
+        if (previous === undefined) Reflect.deleteProperty(globalThis, slot)
+        else Reflect.set(globalThis, slot, previous)
+    }
 })
