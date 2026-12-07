@@ -259,10 +259,13 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
     }
 }
 
+const processEnv = (): NodeJS.ProcessEnv | undefined => (typeof process === 'undefined' ? undefined : process.env)
+
 /** Capture options the AWS SDK otherwise resolves after temporary NUXT_ aliases are removed. */
 const withS3NuxtOptions = (input: unknown): unknown => {
-    if (!input || typeof input !== 'object') return input
-    const endpoint = process.env.AWS_ENDPOINT_URL_S3 ?? process.env.AWS_ENDPOINT_URL
+    const env = processEnv()
+    if (!env || !input || typeof input !== 'object') return input
+    const endpoint = env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL
     const options =
         (!('endpoint' in input) || input.endpoint === undefined) && endpoint !== undefined
             ? { ...input, endpoint }
@@ -276,27 +279,27 @@ const withS3NuxtOptions = (input: unknown): unknown => {
             'AWS_WEB_IDENTITY_TOKEN_FILE',
             'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
             'AWS_CONTAINER_CREDENTIALS_FULL_URI',
-        ].some((key) => process.env[key] !== undefined)
+        ].some((key) => env[key] !== undefined)
     )
         return options
-    const accessKeyId = process.env.NUXT_AWS_ACCESS_KEY_ID
-    const secretAccessKey = process.env.NUXT_AWS_SECRET_ACCESS_KEY
+    const accessKeyId = env.NUXT_AWS_ACCESS_KEY_ID
+    const secretAccessKey = env.NUXT_AWS_SECRET_ACCESS_KEY
     if (!accessKeyId || !secretAccessKey) return options
+    const sessionToken = env.AWS_SESSION_TOKEN ?? env.NUXT_AWS_SESSION_TOKEN
     return {
         ...options,
         credentials: {
             accessKeyId,
             secretAccessKey,
-            ...((process.env.AWS_SESSION_TOKEN ?? process.env.NUXT_AWS_SESSION_TOKEN) && {
-                sessionToken: process.env.AWS_SESSION_TOKEN ?? process.env.NUXT_AWS_SESSION_TOKEN,
-            }),
+            ...(sessionToken && { sessionToken }),
         },
     }
 }
 
 /** Bun resolves these environment keys in its own client; pass NUXT_ aliases as explicit options. */
 const withBunS3NuxtOptions = (input: unknown): unknown => {
-    if (input && (typeof input !== 'object' || 'client' in input)) return input
+    const env = processEnv()
+    if (!env || (input && (typeof input !== 'object' || 'client' in input))) return input
     const options: Record<string, unknown> = { ...(typeof input === 'object' && input ? input : {}) }
     for (const [field, key, alias] of [
         ['accessKeyId', 'AWS_ACCESS_KEY_ID', 'S3_ACCESS_KEY_ID'],
@@ -305,9 +308,8 @@ const withBunS3NuxtOptions = (input: unknown): unknown => {
         ['region', 'AWS_REGION', 'S3_REGION'],
         ['bucket', 'AWS_BUCKET', 'S3_BUCKET'],
     ] as const) {
-        if (Object.hasOwn(options, field) || process.env[key] !== undefined || process.env[alias] !== undefined)
-            continue
-        const value = process.env[`NUXT_${key}`] ?? process.env[`NUXT_${alias}`]
+        if (Object.hasOwn(options, field) || env[key] !== undefined || env[alias] !== undefined) continue
+        const value = env[`NUXT_${key}`] ?? env[`NUXT_${alias}`]
         if (value !== undefined) options[field] = value
     }
     return options
@@ -315,20 +317,26 @@ const withBunS3NuxtOptions = (input: unknown): unknown => {
 
 /** Bridge only NUXT_ aliases declared by the configured native provider during synchronous construction. */
 export const withNuxtEnvironment = <T>(variables: readonly (readonly string[])[], load: () => T): T => {
+    const env = processEnv()
+    if (!env) return load()
     const injected: string[] = []
-    for (const keys of variables) {
-        if (keys.some((key) => process.env[key] !== undefined)) continue
-        for (const key of keys) {
-            const value = process.env[`NUXT_${key}`]
-            if (value !== undefined && process.env[key] === undefined) {
-                process.env[key] = value
-                injected.push(key)
+    try {
+        for (const keys of variables) {
+            if (keys.some((key) => env[key] !== undefined)) continue
+            for (const key of keys) {
+                const value = env[`NUXT_${key}`]
+                if (value !== undefined && env[key] === undefined) {
+                    env[key] = value
+                    injected.push(key)
+                }
             }
         }
-    }
-    try {
         return load()
     } finally {
-        for (const key of injected) delete process.env[key]
+        for (const key of injected) {
+            try {
+                delete env[key]
+            } catch {}
+        }
     }
 }
