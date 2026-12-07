@@ -220,3 +220,45 @@ test('withNuxtEnvironment skips bridging when process is unavailable and rolls b
         vi.unstubAllGlobals()
     }
 })
+
+test('bridges NUXT_AWS_* options when S3/Bun S3 config is omitted or has explicit undefined fields', () => {
+    const captured: unknown[] = []
+    const capture = (options: unknown) => {
+        captured.push(options)
+        return { name: 'captured' } as never
+    }
+    vi.stubEnv('NUXT_AWS_ACCESS_KEY_ID', 'nuxt-ak')
+    vi.stubEnv('NUXT_AWS_SECRET_ACCESS_KEY', 'nuxt-sk')
+    vi.stubEnv('NUXT_AWS_ENDPOINT_URL_S3', 'https://s3.nuxt.test')
+    try {
+        const s3Registry = new FilesRegistry(
+            {
+                storage: {
+                    omitted: { adapter: 's3' } as never,
+                    explicit: { adapter: 's3', config: { bucket: 'b', credentials: undefined } } as never,
+                    bun: { adapter: 'bun-s3', config: { bucket: 'b', accessKeyId: undefined } } as never,
+                },
+            },
+            { factories: { s3: capture, 'bun-s3': capture } },
+        )
+        s3Registry.get('omitted')
+        s3Registry.get('explicit')
+        s3Registry.get('bun')
+        expect(captured[0]).toMatchObject({
+            endpoint: 'https://s3.nuxt.test',
+            credentials: { accessKeyId: 'nuxt-ak', secretAccessKey: 'nuxt-sk' },
+        })
+        expect(captured[1]).toMatchObject({
+            bucket: 'b',
+            endpoint: 'https://s3.nuxt.test',
+            credentials: { accessKeyId: 'nuxt-ak', secretAccessKey: 'nuxt-sk' },
+        })
+        expect(captured[2]).toMatchObject({
+            bucket: 'b',
+            accessKeyId: 'nuxt-ak',
+            secretAccessKey: 'nuxt-sk',
+        })
+    } finally {
+        vi.unstubAllEnvs()
+    }
+})

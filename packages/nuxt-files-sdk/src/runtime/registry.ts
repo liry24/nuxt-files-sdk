@@ -264,15 +264,18 @@ const processEnv = (): NodeJS.ProcessEnv | undefined => (typeof process === 'und
 /** Capture options the AWS SDK otherwise resolves after temporary NUXT_ aliases are removed. */
 const withS3NuxtOptions = (input: unknown): unknown => {
     const env = processEnv()
-    if (!env || !input || typeof input !== 'object') return input
-    const endpoint = env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL
-    const options =
-        (!('endpoint' in input) || input.endpoint === undefined) && endpoint !== undefined
-            ? { ...input, endpoint }
-            : input
-    if ('credentials' in options) return options
+    if (!env || Array.isArray(input) || (input !== undefined && (!input || typeof input !== 'object'))) return input
+    const base: Record<string, unknown> = input ? { ...input } : {}
+    let changed = false
+    const endpoint =
+        env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL ?? env.NUXT_AWS_ENDPOINT_URL_S3 ?? env.NUXT_AWS_ENDPOINT_URL
+    if (base.endpoint === undefined && endpoint !== undefined) {
+        base.endpoint = endpoint
+        changed = true
+    }
     if (
-        [
+        base.credentials === undefined &&
+        ![
             'AWS_ACCESS_KEY_ID',
             'AWS_SECRET_ACCESS_KEY',
             'AWS_PROFILE',
@@ -280,26 +283,26 @@ const withS3NuxtOptions = (input: unknown): unknown => {
             'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
             'AWS_CONTAINER_CREDENTIALS_FULL_URI',
         ].some((key) => env[key] !== undefined)
-    )
-        return options
-    const accessKeyId = env.NUXT_AWS_ACCESS_KEY_ID
-    const secretAccessKey = env.NUXT_AWS_SECRET_ACCESS_KEY
-    if (!accessKeyId || !secretAccessKey) return options
-    const sessionToken = env.AWS_SESSION_TOKEN ?? env.NUXT_AWS_SESSION_TOKEN
-    return {
-        ...options,
-        credentials: {
-            accessKeyId,
-            secretAccessKey,
-            ...(sessionToken && { sessionToken }),
-        },
+    ) {
+        const accessKeyId = env.NUXT_AWS_ACCESS_KEY_ID
+        const secretAccessKey = env.NUXT_AWS_SECRET_ACCESS_KEY
+        if (accessKeyId && secretAccessKey) {
+            const sessionToken = env.AWS_SESSION_TOKEN ?? env.NUXT_AWS_SESSION_TOKEN
+            base.credentials = {
+                accessKeyId,
+                secretAccessKey,
+                ...(sessionToken && { sessionToken }),
+            }
+            changed = true
+        }
     }
+    return changed ? base : input
 }
 
 /** Bun resolves these environment keys in its own client; pass NUXT_ aliases as explicit options. */
 const withBunS3NuxtOptions = (input: unknown): unknown => {
     const env = processEnv()
-    if (!env || (input && (typeof input !== 'object' || 'client' in input))) return input
+    if (!env || Array.isArray(input) || (input && (typeof input !== 'object' || 'client' in input))) return input
     const options: Record<string, unknown> = { ...(typeof input === 'object' && input ? input : {}) }
     for (const [field, key, alias] of [
         ['accessKeyId', 'AWS_ACCESS_KEY_ID', 'S3_ACCESS_KEY_ID'],
@@ -308,7 +311,7 @@ const withBunS3NuxtOptions = (input: unknown): unknown => {
         ['region', 'AWS_REGION', 'S3_REGION'],
         ['bucket', 'AWS_BUCKET', 'S3_BUCKET'],
     ] as const) {
-        if (Object.hasOwn(options, field) || env[key] !== undefined || env[alias] !== undefined) continue
+        if (options[field] !== undefined || env[key] !== undefined || env[alias] !== undefined) continue
         const value = env[`NUXT_${key}`] ?? env[`NUXT_${alias}`]
         if (value !== undefined) options[field] = value
     }
