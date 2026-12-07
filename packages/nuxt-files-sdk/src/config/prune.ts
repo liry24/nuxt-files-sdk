@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { parseSync, type Directive, type Node, type ObjectPropertyKind, type Statement } from 'oxc-parser'
 
 import { diagnostics } from '../diagnostics'
+import { isObject } from '../runtime/normalize'
 
 const unwrap = (node: Node): Node =>
     node.type === 'TSAsExpression' ||
@@ -136,15 +137,42 @@ export const pruneFilesConfigSource = (source: string, configPath: string, envir
             edits.push({ start: property.start, end: property.end, text: '...{}' })
         }
     }
-    // The selected module lives under the build directory; preserve relative import resolution.
-    for (const node of body) {
-        if (!('source' in node) || !node.source || !node.source.value.startsWith('.')) continue
+    const prunedRanges = edits.map(({ start, end }) => ({ start, end }))
+    const isInsidePruned = (start: number, end: number) =>
+        prunedRanges.some((range) => start >= range.start && end <= range.end)
+    const rewriteRelative = (start: number, end: number, specifier: string) => {
+        if (!specifier.startsWith('.') || isInsidePruned(start, end)) return
         edits.push({
-            start: node.source.start,
-            end: node.source.end,
-            text: JSON.stringify(resolve(dirname(configPath), node.source.value).replaceAll('\\', '/')),
+            start,
+            end,
+            text: JSON.stringify(resolve(dirname(configPath), specifier).replaceAll('\\', '/')),
         })
     }
+    // The selected module lives under the build directory; preserve relative import resolution.
+    for (const node of body) {
+        if (!('source' in node) || !node.source) continue
+        rewriteRelative(node.source.start, node.source.end, node.source.value)
+    }
+    const visitDynamicImports = (value: unknown): void => {
+        if (Array.isArray(value)) {
+            for (const item of value) visitDynamicImports(item)
+            return
+        }
+        if (!isObject(value)) return
+        if (
+            value.type === 'ImportExpression' &&
+            isObject(value.source) &&
+            value.source.type === 'Literal' &&
+            typeof value.source.value === 'string' &&
+            typeof value.source.start === 'number' &&
+            typeof value.source.end === 'number'
+        ) {
+            rewriteRelative(value.source.start, value.source.end, value.source.value)
+            return
+        }
+        for (const child of Object.values(value)) visitDynamicImports(child)
+    }
+    visitDynamicImports(body)
     let result = source
     for (const edit of edits.toSorted((left, right) => right.start - left.start)) {
         result = result.slice(0, edit.start) + edit.text + result.slice(edit.end)

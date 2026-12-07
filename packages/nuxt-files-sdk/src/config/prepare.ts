@@ -73,7 +73,7 @@ export const providerCode = (adapters: ProviderSlug[]): { imports: string; facto
 })
 
 export const prepareFilesConfig = async (options: FilesConfigLoaderOptions) => {
-    const original = await readFilesConfigSource(options.configPath)
+    const original = options.source ?? (await readFilesConfigSource(options.configPath))
     if (original === undefined) {
         options.onUnconfigured?.()
         return undefined
