@@ -11,15 +11,27 @@ const requestUrl = (url: string): URL => {
     }
 }
 
-export const nitroRequestEvent = (req: Request, context?: RequestEvent['context']): RequestEvent => ({
-    req,
-    url: requestUrl(req.url),
-    context: context ?? {},
-    res: { headers: new Headers() },
-})
+export const nitroRequestEvent = (req: Request, context?: RequestEvent['context']): RequestEvent => {
+    let parsedUrl: URL | undefined
+    return {
+        req,
+        get url() {
+            return (parsedUrl ??= requestUrl(req.url))
+        },
+        context: context ?? {},
+        res: { headers: new Headers() },
+    }
+}
 
 /** Preserve response changes made by portable authorization callbacks. */
 export const nitroResponse = (response: Response, event: RequestEvent): Response => {
+    if (
+        event.res.status === undefined &&
+        event.res.statusText === undefined &&
+        event.res.headers.entries().next().done
+    ) {
+        return response
+    }
     const headers = new Headers(response.headers)
     for (const [name, value] of event.res.headers) {
         if (name !== 'set-cookie') headers.set(name, value)
