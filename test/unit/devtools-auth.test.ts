@@ -161,3 +161,38 @@ describe('Files DevTools HTTP authentication', () => {
         ).resolves.toBe(true)
     })
 })
+
+test('rejects non-POST token requests and cross-site DevTools API requests', async () => {
+    const authorize = vi.fn<(token: string) => Promise<void>>().mockResolvedValue(undefined)
+    const getResp = await tokenHandler(
+        { node: { req: { method: 'GET', headers: { 'x-nuxt-devtools-token': 'native-token' } } } },
+        'test-secret',
+        authorize,
+    )
+    expect(getResp.status).toBe(405)
+    expect(authorize).not.toHaveBeenCalled()
+
+    const crossSiteToken = await tokenHandler(
+        {
+            node: {
+                req: {
+                    method: 'POST',
+                    headers: { 'x-nuxt-devtools-token': 'native-token', 'sec-fetch-site': 'cross-site' },
+                },
+            },
+        },
+        'test-secret',
+        authorize,
+    )
+    expect(crossSiteToken.status).toBe(403)
+
+    const { token } = await createFilesDevtoolsToken('snap-secret')
+    const crossOriginReq = new Request('http://localhost/__nuxt-files-api/snapshot', {
+        headers: { authorization: `Bearer ${token}`, origin: 'https://evil.example' },
+    })
+    const snapResp = await snapshot(
+        { req: crossOriginReq, url: new URL(crossOriginReq.url), res: { headers: new Headers() }, context: {} },
+        'snap-secret',
+    )
+    expect(snapResp.status).toBe(403)
+})

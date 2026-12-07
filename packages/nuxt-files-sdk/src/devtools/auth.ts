@@ -68,3 +68,30 @@ export const authorizeFilesDevtoolsRequest = async (
         ? verifyFilesDevtoolsToken(authorization.slice('Bearer '.length), secret)
         : false
 }
+
+type OriginHeaders =
+    | Headers
+    | {
+          [key: string]: unknown
+          get?: ((name: string) => string | null | undefined) | undefined
+      }
+
+const readHeader = (headers: OriginHeaders, name: string): string | undefined => {
+    if (headers instanceof Headers) return headers.get(name) ?? undefined
+    const value = headers.get?.(name) ?? headers[name]
+    return Array.isArray(value)
+        ? typeof value[0] === 'string'
+            ? value[0]
+            : undefined
+        : typeof value === 'string'
+          ? value
+          : undefined
+}
+
+export const isAllowedDevtoolsOrigin = (headers: OriginHeaders, expectedOrigin?: string): boolean => {
+    const fetchSite = readHeader(headers, 'sec-fetch-site')
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false
+    const origin = readHeader(headers, 'origin')
+    if (origin && expectedOrigin && origin !== expectedOrigin) return false
+    return true
+}
