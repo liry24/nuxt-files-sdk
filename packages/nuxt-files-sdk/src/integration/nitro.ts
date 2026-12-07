@@ -7,6 +7,7 @@ import { getProvider } from 'files-sdk/providers'
 import { formatDiagnostic } from 'nostics'
 
 import { diagnostics as codes } from '../diagnostics'
+import { deploymentTarget } from './dependencies'
 import { dependencyIssues, diagnoseDependencies, type DependencyDiagnostic } from './diagnostics'
 import { registerSdkAliases, resolveOwnedSdk, resolvePackage, sdkTypePaths } from './resolve'
 import {
@@ -72,7 +73,6 @@ const AWS_CORE_DEPENDENCIES = [
 ] as const
 const AWS_MULTIPART_DEPENDENCY = '@aws-sdk/lib-storage'
 const FETCH_CAPABLE_S3_ADAPTERS = new Set<ProviderSlug>(['minio', 'r2', 'rustfs'])
-const WORKERD_PRESETS = new Set(['cloudflare-module', 'cloudflare-durable', 'cloudflare-pages'])
 
 const awsAdapters = (adapters: ProviderSlug[]): ProviderSlug[] =>
     adapters.filter((adapter) => getProvider(adapter)?.peerDeps.includes('@aws-sdk/client-s3'))
@@ -84,7 +84,7 @@ export const optionalAwsSdkDependencies = (
     adapters: ProviderSlug[],
     options: { nitroMajor: number; preset?: string | undefined; resolvable: (dependency: string) => boolean },
 ): string[] => {
-    if (options.nitroMajor >= 3 || !options.preset || !WORKERD_PRESETS.has(options.preset)) return []
+    if (options.nitroMajor >= 3 || deploymentTarget(options.preset) !== 'workerd') return []
     const s3Adapters = awsAdapters(adapters)
     if (s3Adapters.length === 0) return []
     const optional = s3Adapters.every((adapter) => FETCH_CAPABLE_S3_ADAPTERS.has(adapter))
@@ -310,9 +310,14 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
 }
 
 /** Compile selected TypeScript outside node_modules and resolve its imports from the original config. */
+const comparePath = (path: string) => {
+    const normalized = normalizePath(path)
+    return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
 export const selectedSourcePlugin = (options: { selected: string; source: string; configPath: string }) => {
-    const selected = normalizePath(options.selected)
-    const id = `nuxt-files-sdk:${basename(selected)}`
+    const selected = comparePath(options.selected)
+    const id = `nuxt-files-sdk:${basename(normalizePath(options.selected))}`
     return {
         name: 'nuxt-files-sdk-selected-source',
         resolveId(
@@ -322,7 +327,7 @@ export const selectedSourcePlugin = (options: { selected: string; source: string
             source: string,
             importer?: string,
         ) {
-            if (normalizePath(source) === selected) return id
+            if (comparePath(source) === selected) return id
             if (importer === id) return this.resolve(source, options.configPath, { skipSelf: true })
             return null
         },

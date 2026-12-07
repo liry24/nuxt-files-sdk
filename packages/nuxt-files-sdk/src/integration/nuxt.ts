@@ -32,17 +32,20 @@ import { withFilesTask } from './terminal'
 /** Supply the module's configuration helper without evaluating any runtime resolver. */
 const injectConfigImports = async (source: string, filename?: string): Promise<{ code: string }> => {
     const body = parseSync(filename ?? 'files.config.ts', source, { lang: 'ts' }).program.body
-    const declared = body.some((node) =>
+    const declaresHelper = (node: (typeof body)[number]): boolean =>
         node.type === 'ImportDeclaration'
             ? node.specifiers.some((specifier) => specifier.local.name === 'defineFilesConfig')
             : node.type === 'FunctionDeclaration'
               ? node.id?.name === 'defineFilesConfig'
-              : node.type === 'VariableDeclaration' &&
-                node.declarations.some(
-                    (declaration) =>
-                        declaration.id.type === 'Identifier' && declaration.id.name === 'defineFilesConfig',
-                ),
-    )
+              : node.type === 'VariableDeclaration'
+                ? node.declarations.some(
+                      (declaration) =>
+                          declaration.id.type === 'Identifier' && declaration.id.name === 'defineFilesConfig',
+                  )
+                : node.type === 'ExportNamedDeclaration' && node.declaration
+                  ? declaresHelper(node.declaration)
+                  : false
+    const declared = body.some(declaresHelper)
     return {
         code: declared
             ? source

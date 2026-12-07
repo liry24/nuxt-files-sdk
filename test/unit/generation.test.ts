@@ -331,3 +331,10 @@ test('storageTypes emits relative extensionless paths when typesDir is provided'
     expect(output).toContain('import type config from "../../files.config"')
     expect(output).not.toContain('.ts"')
 })
+
+test('treats all cloudflare presets consistently for optional AWS shimming', () => {
+    for (const preset of ['cloudflare', 'cloudflare_module', 'cloudflare_pages', 'cloudflare-module']) {
+        const missing = optionalAwsSdkDependencies(['r2'], { nitroMajor: 2, preset, resolvable: () => false })
+        expect(missing).toContain('@aws-sdk/client-s3')
+    }
+})
