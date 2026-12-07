@@ -48,8 +48,11 @@ const injectConfigImports = async (source: string, filename?: string): Promise<{
     }
 }
 
-const template = (filename: string, contents: string): string =>
-    normalizePath(addTemplate({ filename, write: true, getContents: () => contents }).dst)
+const template = (filename: string, contents: string | (() => string)): string =>
+    normalizePath(
+        addTemplate({ filename, write: true, getContents: typeof contents === 'function' ? contents : () => contents })
+            .dst,
+    )
 
 export interface NuxtFilesIntegrationOptions {
     configPath: string
@@ -139,24 +142,22 @@ export const setupNuxtFilesIntegration = async (
         'preset' in nuxt.options.nitro && typeof nuxt.options.nitro.preset === 'string'
             ? nuxt.options.nitro.preset
             : undefined
-    const diagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
+    let latestDiagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
     // Report its requirements only after that resolution and compatibility alias registration.
-    if (!major) await report(diagnostics, previous)
+    if (!major) await report(latestDiagnostics, previous)
     else if (requirements(preset).length) {
         nuxt.hook('nitro:init', async (value) => {
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const native = value as { options: { preset: string; alias: Record<string, string> } }
-            await report(
-                diagnoseDependencies(
-                    sdk,
-                    requirements(native.options.preset),
-                    native.options.alias,
-                    awsShims,
-                    searchRoots,
-                ),
-                previous,
+            latestDiagnostics = diagnoseDependencies(
+                sdk,
+                requirements(native.options.preset),
+                native.options.alias,
+                awsShims,
+                searchRoots,
             )
+            await report(latestDiagnostics, previous)
         })
     }
 
@@ -171,7 +172,7 @@ export const setupNuxtFilesIntegration = async (
               : ''
     const registry = template(
         `nuxt-files-sdk/registry${mode}.mjs`,
-        `import config from ${JSON.stringify(resolved)}
+        () => `import config from ${JSON.stringify(resolved)}
 ${prepared.providers.imports}
 import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
 ${hooksImport}
@@ -179,7 +180,7 @@ ${hooksImport}
 export const registry = configureFiles(config, ${registryOptionsSource({
             providers: prepared.providers,
             environment: prepared.environment,
-            dependencies: nuxt.options.dev ? diagnostics : undefined,
+            dependencies: nuxt.options.dev ? latestDiagnostics : undefined,
             callHook:
                 major === 2 ? 'useNitroApp().hooks.callHook' : major === 3 ? 'useNitroHooks().callHook' : undefined,
         })})
