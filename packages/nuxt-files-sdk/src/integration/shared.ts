@@ -225,14 +225,15 @@ import { resolveGatewaySecret } from ${JSON.stringify(runtimeFile('../runtime/ga
 ${imports}
 ${development}
 const route = config.routes[${options.index}]
-let secretPromise
-const gatewaySecret = () => secretPromise ??= resolveGatewaySecret(
-  route.secret,
-  typeof process === 'undefined' ? undefined : process.env?.FILES_API_SECRET,${nuxt ? `\n  () => deriveSecret(${JSON.stringify(`nuxt-files-sdk:gateway:${options.path}`)}),` : ''}
-).catch(error => {
-  secretPromise = undefined
-  throw error
-})
+let resolvedSecret
+const gatewaySecret = async () => {
+  if (resolvedSecret) return resolvedSecret
+  resolvedSecret = await resolveGatewaySecret(
+    route.secret,
+    typeof process === 'undefined' ? undefined : process.env?.FILES_API_SECRET,${nuxt ? `\n    () => deriveSecret(${JSON.stringify(`nuxt-files-sdk:gateway:${options.path}`)}),` : ''}
+  )
+  return resolvedSecret
+}
 let sharedRouter
 const makeRouter = (event, secret) => createFilesRouter({
   ...route,

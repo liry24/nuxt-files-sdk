@@ -36,3 +36,25 @@ test('standalone response adaptation preserves separate portable Set-Cookie head
     expect(response.headers.getSetCookie()).toEqual(event.res.headers.getSetCookie())
     expect(response.headers.get('x-sdk')).toBe('preserved')
 })
+
+test('nitroResponse preserves original Set-Cookie headers and handles null-body statuses without throwing', () => {
+    const event = nitroRequestEvent(new Request('https://files.test/gateway'), {})
+    event.res.headers.append('set-cookie', 'auth=ok; HttpOnly')
+    const baseHeaders = new Headers()
+    baseHeaders.append('set-cookie', 'sdk=1; Path=/')
+    const merged = nitroResponse(new Response('body', { headers: baseHeaders }), event)
+    expect(merged.headers.getSetCookie()).toEqual(['sdk=1; Path=/', 'auth=ok; HttpOnly'])
+
+    const noContentEvent = nitroRequestEvent(new Request('https://files.test/gateway'), {})
+    noContentEvent.res.status = 204
+    const noContent = nitroResponse(new Response('ignored body', { status: 200 }), noContentEvent)
+    expect(noContent.status).toBe(204)
+    expect(noContent.body).toBeNull()
+})
+
+test('nitroRequestEvent defaults missing context and handles relative request URLs', () => {
+    const event = nitroRequestEvent({ url: '/gateway?cursor=1' } as Request)
+    expect(event.context).toEqual({})
+    expect(event.url.pathname).toBe('/gateway')
+    expect(event.url.searchParams.get('cursor')).toBe('1')
+})

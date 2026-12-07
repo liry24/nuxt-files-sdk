@@ -1,10 +1,20 @@
 import type { RequestEvent } from '@nuxt/schema'
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
 /** Adapt standalone Nitro only. Nuxt handlers already receive its public RequestEvent. */
-export const nitroRequestEvent = (req: Request, context: RequestEvent['context']): RequestEvent => ({
+const requestUrl = (url: string): URL => {
+    try {
+        return new URL(url)
+    } catch {
+        return new URL(url, 'http://localhost')
+    }
+}
+
+export const nitroRequestEvent = (req: Request, context?: RequestEvent['context']): RequestEvent => ({
     req,
-    url: new URL(req.url),
-    context,
+    url: requestUrl(req.url),
+    context: context ?? {},
     res: { headers: new Headers() },
 })
 
@@ -15,11 +25,13 @@ export const nitroResponse = (response: Response, event: RequestEvent): Response
         if (name !== 'set-cookie') headers.set(name, value)
     }
     if (event.res.headers.has('set-cookie')) {
-        headers.delete('set-cookie')
         for (const cookie of event.res.headers.getSetCookie()) headers.append('set-cookie', cookie)
     }
-    return new Response(response.body, {
-        status: event.res.status ?? response.status,
+    const status = event.res.status ?? response.status
+    const nullBody = NULL_BODY_STATUSES.has(status)
+    if (nullBody && response.body) void response.body.cancel()
+    return new Response(nullBody ? null : response.body, {
+        status,
         statusText: event.res.statusText ?? response.statusText,
         headers,
     })

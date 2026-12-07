@@ -7,6 +7,7 @@ import { FilesRegistry, type RegistryDiagnostic } from './registry'
 interface ProcessRegistryState {
     registry: FilesRegistry | undefined
     registryDiagnostic: RegistryDiagnostic | undefined
+    registryDiagnosticReason: string | undefined
 }
 
 const REGISTRY_STATE_KEY = Symbol.for('nuxt-files-sdk.registry-state')
@@ -17,7 +18,11 @@ const isProcessRegistryState = (value: unknown): value is ProcessRegistryState =
 const registryState = (): ProcessRegistryState => {
     const existing: unknown = Reflect.get(globalThis, REGISTRY_STATE_KEY)
     if (isProcessRegistryState(existing)) return existing
-    const created: ProcessRegistryState = { registry: undefined, registryDiagnostic: undefined }
+    const created: ProcessRegistryState = {
+        registry: undefined,
+        registryDiagnostic: undefined,
+        registryDiagnosticReason: undefined,
+    }
     Reflect.set(globalThis, REGISTRY_STATE_KEY, created)
     return created
 }
@@ -32,10 +37,13 @@ export const configureFiles = <const C extends FilesConfig>(
         const value = new FilesRegistry(config, options)
         state.registry = value
         state.registryDiagnostic = undefined
+        state.registryDiagnosticReason = undefined
         return value
     } catch (error) {
-        state.registry = undefined
-        state.registryDiagnostic = { code: 'NUXT_FILES_INVALID_CONFIG' }
+        if (!state.registry) {
+            state.registryDiagnostic = { code: 'NUXT_FILES_INVALID_CONFIG' }
+            state.registryDiagnosticReason = error instanceof Error ? error.message : 'Files configuration is invalid.'
+        }
         throw error
     }
 }
@@ -54,6 +62,13 @@ export const inspectFiles = (): ReturnType<FilesRegistry['inspect']> => {
 
 export const getFiles = (name?: string): Files => {
     const state = registryState()
-    if (!state.registry) throw runtimeDiagnostics.NUXT_FILES_NOT_CONFIGURED()
+    if (!state.registry) {
+        if (state.registryDiagnostic?.code === 'NUXT_FILES_INVALID_CONFIG') {
+            throw runtimeDiagnostics.NUXT_FILES_INVALID_CONFIG({
+                reason: state.registryDiagnosticReason ?? 'Files configuration is invalid.',
+            })
+        }
+        throw runtimeDiagnostics.NUXT_FILES_NOT_CONFIGURED()
+    }
     return name === undefined ? state.registry.get() : (state.registry.get as (storage: string) => Files)(name)
 }

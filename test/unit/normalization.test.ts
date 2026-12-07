@@ -1,7 +1,10 @@
+import { resolve } from 'node:path'
+
 import { memory } from 'files-sdk/memory'
 import { describe, expect, test, vi } from 'vite-plus/test'
 
 import type { FilesConfig, StorageConfig } from '../../packages/nuxt-files-sdk/src/config'
+import { loadFilesConfig } from '../../packages/nuxt-files-sdk/src/config/load'
 import { selectedAdapters } from '../../packages/nuxt-files-sdk/src/config/prepare'
 import * as runtime from '../../packages/nuxt-files-sdk/src/runtime'
 import { FilesRegistry } from '../../packages/nuxt-files-sdk/src/runtime/registry'
@@ -53,4 +56,31 @@ describe('normalized configuration', () => {
     test('runtime exports only the public accessor', () => {
         expect(Object.keys(runtime)).toEqual(['useServerFiles', 'syncFiles', 'transferFiles'])
     })
+})
+
+test('rejects non-plain objects like Map, Set, Date, and RegExp instead of treating them as unconfigured', async () => {
+    for (const invalid of [new Map(), new Set(), new Date(), /regex/u]) {
+        expect(() => selectedAdapters({ storage: invalid })).toThrow(
+            expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
+        )
+    }
+    await expect(
+        loadFilesConfig({
+            configPath: resolve('virtual.files.config.mjs'),
+            environments: ['production'],
+            source: 'export default { storage: new Map() }',
+        }),
+    ).rejects.toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
+})
+
+test('rejects blank adapter names, blank storage keys, and mixed single/named storage shapes', () => {
+    for (const invalid of [
+        { storage: { adapter: '' } },
+        { storage: { adapter: '   ' } },
+        { storage: { '': { adapter: 'memory' } } },
+        { storage: { '   ': { adapter: 'memory' } } },
+        { storage: { adapter: 'memory', uploads: { adapter: 'memory' } } },
+    ]) {
+        expect(() => selectedAdapters(invalid)).toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
+    }
 })

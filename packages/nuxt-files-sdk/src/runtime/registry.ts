@@ -15,11 +15,11 @@ import type { FilesDevtoolsDiagnosticCode } from '../devtools/diagnostics'
 import type { DependencyDiagnostic } from '../integration/diagnostics'
 import { runtimeDiagnostics } from './diagnostics'
 import { normalizeFilesConfig, type StorageEntry } from './normalize'
-import type { ProviderFactories } from './provider-types'
+import type { ProviderFactoryMap } from './provider-types'
 
 /** Native Files client plus the methods contributed by a storage's plugins. */
 type AdapterFor<A> = A extends ProviderSlug
-    ? ReturnType<ProviderFactories[A]>
+    ? ReturnType<ProviderFactoryMap[A]>
     : A extends (...args: never[]) => Adapter
       ? ReturnType<A>
       : never
@@ -37,7 +37,7 @@ export type FilesForStorage<T> = T extends { adapter: ProviderSlug | ((...args: 
     : never
 
 type SingleEntry<C> = Extract<StorageBranches<C>, { adapter: ProviderSlug | ((...args: never[]) => Adapter) }>
-type NamedSet<C> = Exclude<StorageBranches<C>, { adapter: unknown }>
+type NamedSet<C> = Exclude<StorageBranches<C>, { adapter: ProviderSlug | ((...args: never[]) => Adapter) }>
 
 type NamedEntry<C, Name extends PropertyKey> =
     NamedSet<C> extends infer S ? (S extends object ? (Name extends keyof S ? S[Name] : never) : never) : never
@@ -107,6 +107,7 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
     readonly #factories: FilesProviderFactories
     readonly #hooks: FilesRuntimeHooks
     readonly #dependencies: readonly DependencyDiagnostic[]
+    readonly #attributedErrors = new WeakSet<object>()
 
     /** Create a registry without constructing a provider. */
     constructor(
@@ -143,10 +144,13 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             delete entry.diagnostic
             return files
         } catch (error) {
-            entry.diagnostic = {
-                code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
-                ...(entry.name === undefined ? {} : { name: entry.name }),
-                adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+            if (!error || typeof error !== 'object' || !this.#attributedErrors.has(error)) {
+                entry.diagnostic = {
+                    code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
+                    ...(entry.name === undefined ? {} : { name: entry.name }),
+                    adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+                }
+                if (error && typeof error === 'object') this.#attributedErrors.add(error)
             }
             throw error
         } finally {
@@ -190,7 +194,18 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
         try {
             const adapter = this.#createAdapter(entry)
             entry.adapter = adapter
+            delete entry.diagnostic
             return adapter
+        } catch (error) {
+            if (!error || typeof error !== 'object' || !this.#attributedErrors.has(error)) {
+                entry.diagnostic = {
+                    code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
+                    ...(entry.name === undefined ? {} : { name: entry.name }),
+                    adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+                }
+                if (error && typeof error === 'object') this.#attributedErrors.add(error)
+            }
+            throw error
         } finally {
             entry.adapterInitializing = false
         }
@@ -232,6 +247,12 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             typeof storage.plugins === 'function'
                 ? storage.plugins({ storage: (storageName) => this.resolveAdapter(storageName) })
                 : storage.plugins
+        if (plugins !== undefined && (!Array.isArray(plugins) || 'then' in plugins)) {
+            throw runtimeDiagnostics.NUXT_FILES_INVALID_CONFIG({
+                reason: 'Storage plugins must synchronously return an array.',
+            })
+        }
+        const resolvedPlugins = plugins
         const files = createFiles({
             adapter,
             ...nativeFilesOptions(storage),
@@ -252,51 +273,57 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
                         () => this.#hooks.onRetry?.(event, name),
                     ),
             },
-            ...(plugins ? { plugins } : {}),
+            ...(resolvedPlugins ? { plugins: resolvedPlugins } : {}),
         })
-        if (plugins) entry.pluginNames = plugins.map((plugin) => plugin.name)
+        if (resolvedPlugins) entry.pluginNames = resolvedPlugins.map((plugin) => plugin.name)
         return files
     }
 }
 
+const processEnv = (): NodeJS.ProcessEnv | undefined => (typeof process === 'undefined' ? undefined : process.env)
+
 /** Capture options the AWS SDK otherwise resolves after temporary NUXT_ aliases are removed. */
 const withS3NuxtOptions = (input: unknown): unknown => {
-    if (!input || typeof input !== 'object') return input
-    const endpoint = process.env.AWS_ENDPOINT_URL_S3 ?? process.env.AWS_ENDPOINT_URL
-    const options =
-        (!('endpoint' in input) || input.endpoint === undefined) && endpoint !== undefined
-            ? { ...input, endpoint }
-            : input
-    if ('credentials' in options) return options
+    const env = processEnv()
+    if (!env || Array.isArray(input) || (input !== undefined && (!input || typeof input !== 'object'))) return input
+    const base: Record<string, unknown> = input ? { ...input } : {}
+    let changed = false
+    const endpoint =
+        env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL ?? env.NUXT_AWS_ENDPOINT_URL_S3 ?? env.NUXT_AWS_ENDPOINT_URL
+    if (base.endpoint === undefined && endpoint !== undefined) {
+        base.endpoint = endpoint
+        changed = true
+    }
     if (
-        [
+        base.credentials === undefined &&
+        ![
             'AWS_ACCESS_KEY_ID',
             'AWS_SECRET_ACCESS_KEY',
             'AWS_PROFILE',
             'AWS_WEB_IDENTITY_TOKEN_FILE',
             'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
             'AWS_CONTAINER_CREDENTIALS_FULL_URI',
-        ].some((key) => process.env[key] !== undefined)
-    )
-        return options
-    const accessKeyId = process.env.NUXT_AWS_ACCESS_KEY_ID
-    const secretAccessKey = process.env.NUXT_AWS_SECRET_ACCESS_KEY
-    if (!accessKeyId || !secretAccessKey) return options
-    return {
-        ...options,
-        credentials: {
-            accessKeyId,
-            secretAccessKey,
-            ...((process.env.AWS_SESSION_TOKEN ?? process.env.NUXT_AWS_SESSION_TOKEN) && {
-                sessionToken: process.env.AWS_SESSION_TOKEN ?? process.env.NUXT_AWS_SESSION_TOKEN,
-            }),
-        },
+        ].some((key) => env[key] !== undefined)
+    ) {
+        const accessKeyId = env.NUXT_AWS_ACCESS_KEY_ID
+        const secretAccessKey = env.NUXT_AWS_SECRET_ACCESS_KEY
+        if (accessKeyId && secretAccessKey) {
+            const sessionToken = env.AWS_SESSION_TOKEN ?? env.NUXT_AWS_SESSION_TOKEN
+            base.credentials = {
+                accessKeyId,
+                secretAccessKey,
+                ...(sessionToken && { sessionToken }),
+            }
+            changed = true
+        }
     }
+    return changed ? base : input
 }
 
 /** Bun resolves these environment keys in its own client; pass NUXT_ aliases as explicit options. */
 const withBunS3NuxtOptions = (input: unknown): unknown => {
-    if (input && (typeof input !== 'object' || 'client' in input)) return input
+    const env = processEnv()
+    if (!env || Array.isArray(input) || (input && (typeof input !== 'object' || 'client' in input))) return input
     const options: Record<string, unknown> = { ...(typeof input === 'object' && input ? input : {}) }
     for (const [field, key, alias] of [
         ['accessKeyId', 'AWS_ACCESS_KEY_ID', 'S3_ACCESS_KEY_ID'],
@@ -305,9 +332,8 @@ const withBunS3NuxtOptions = (input: unknown): unknown => {
         ['region', 'AWS_REGION', 'S3_REGION'],
         ['bucket', 'AWS_BUCKET', 'S3_BUCKET'],
     ] as const) {
-        if (Object.hasOwn(options, field) || process.env[key] !== undefined || process.env[alias] !== undefined)
-            continue
-        const value = process.env[`NUXT_${key}`] ?? process.env[`NUXT_${alias}`]
+        if (options[field] !== undefined || env[key] !== undefined || env[alias] !== undefined) continue
+        const value = env[`NUXT_${key}`] ?? env[`NUXT_${alias}`]
         if (value !== undefined) options[field] = value
     }
     return options
@@ -315,20 +341,26 @@ const withBunS3NuxtOptions = (input: unknown): unknown => {
 
 /** Bridge only NUXT_ aliases declared by the configured native provider during synchronous construction. */
 export const withNuxtEnvironment = <T>(variables: readonly (readonly string[])[], load: () => T): T => {
+    const env = processEnv()
+    if (!env) return load()
     const injected: string[] = []
-    for (const keys of variables) {
-        if (keys.some((key) => process.env[key] !== undefined)) continue
-        for (const key of keys) {
-            const value = process.env[`NUXT_${key}`]
-            if (value !== undefined && process.env[key] === undefined) {
-                process.env[key] = value
-                injected.push(key)
+    try {
+        for (const keys of variables) {
+            if (keys.some((key) => env[key] !== undefined)) continue
+            for (const key of keys) {
+                const value = env[`NUXT_${key}`]
+                if (value !== undefined && env[key] === undefined) {
+                    env[key] = value
+                    injected.push(key)
+                }
             }
         }
-    }
-    try {
         return load()
     } finally {
-        for (const key of injected) delete process.env[key]
+        for (const key of injected) {
+            try {
+                delete env[key]
+            } catch {}
+        }
     }
 }

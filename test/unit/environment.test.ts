@@ -188,3 +188,77 @@ describe('NUXT_ environment bridge', () => {
         expect(process.env.S3_ACCESS_KEY_ID).toBeUndefined()
     })
 })
+
+test('withNuxtEnvironment skips bridging when process is unavailable and rolls back partial writes on error', () => {
+    vi.stubGlobal('process', undefined)
+    try {
+        expect(withNuxtEnvironment([['TEST_KEY']], () => 'ok')).toBe('ok')
+    } finally {
+        vi.unstubAllGlobals()
+    }
+
+    const backing: Record<string, string | undefined> = {
+        NUXT_FIRST_KEY: 'first',
+        NUXT_SECOND_KEY: 'second',
+    }
+    const envProxy = new Proxy(backing, {
+        set(target, prop, value: string) {
+            if (prop === 'SECOND_KEY') throw new TypeError('read-only env')
+            target[String(prop)] = value
+            return true
+        },
+        deleteProperty(target, prop) {
+            delete target[String(prop)]
+            return true
+        },
+    })
+    vi.stubGlobal('process', { env: envProxy })
+    try {
+        expect(() => withNuxtEnvironment([['FIRST_KEY'], ['SECOND_KEY']], () => 'never')).toThrow('read-only env')
+        expect(backing.FIRST_KEY).toBeUndefined()
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
+test('bridges NUXT_AWS_* options when S3/Bun S3 config is omitted or has explicit undefined fields', () => {
+    const captured: unknown[] = []
+    const capture = (options: unknown) => {
+        captured.push(options)
+        return { name: 'captured' } as never
+    }
+    vi.stubEnv('NUXT_AWS_ACCESS_KEY_ID', 'nuxt-ak')
+    vi.stubEnv('NUXT_AWS_SECRET_ACCESS_KEY', 'nuxt-sk')
+    vi.stubEnv('NUXT_AWS_ENDPOINT_URL_S3', 'https://s3.nuxt.test')
+    try {
+        const s3Registry = new FilesRegistry(
+            {
+                storage: {
+                    omitted: { adapter: 's3' } as never,
+                    explicit: { adapter: 's3', config: { bucket: 'b', credentials: undefined } } as never,
+                    bun: { adapter: 'bun-s3', config: { bucket: 'b', accessKeyId: undefined } } as never,
+                },
+            },
+            { factories: { s3: capture, 'bun-s3': capture } },
+        )
+        s3Registry.get('omitted')
+        s3Registry.get('explicit')
+        s3Registry.get('bun')
+        expect(captured[0]).toMatchObject({
+            endpoint: 'https://s3.nuxt.test',
+            credentials: { accessKeyId: 'nuxt-ak', secretAccessKey: 'nuxt-sk' },
+        })
+        expect(captured[1]).toMatchObject({
+            bucket: 'b',
+            endpoint: 'https://s3.nuxt.test',
+            credentials: { accessKeyId: 'nuxt-ak', secretAccessKey: 'nuxt-sk' },
+        })
+        expect(captured[2]).toMatchObject({
+            bucket: 'b',
+            accessKeyId: 'nuxt-ak',
+            secretAccessKey: 'nuxt-sk',
+        })
+    } finally {
+        vi.unstubAllEnvs()
+    }
+})
