@@ -6,8 +6,11 @@ export interface StorageEntry {
     storage: StorageConfig
 }
 
-export const isObject = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === 'object' && !Array.isArray(value)
+export const isObject = (value: unknown): value is Record<string, unknown> => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null
+}
 const isStorage = (value: unknown): value is StorageConfig =>
     isObject(value) && (typeof value.adapter === 'string' || typeof value.adapter === 'function')
 
