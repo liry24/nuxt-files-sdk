@@ -321,3 +321,17 @@ test('Gateway secret resolution stays in runtime source', async () => {
         else process.env.FILES_API_SECRET = old
     }
 })
+
+test('registry.dev.mjs reflects dependency diagnostics updated during nitro:init', async () => {
+    const { hooks } = await setup("export default { storage: { adapter: 'r2', config: {} } }", 2, true)
+    await hooks.get('nitro:init')!({
+        options: {
+            preset: 'node-server',
+            alias: { '@aws-sdk/client-s3': '/consumer/custom-client.mjs' },
+            virtual: {},
+        },
+    })
+    const registry = await kit.templates.get('nuxt-files-sdk/registry.dev.mjs')!.getContents()
+    expect(registry).toContain('"@aws-sdk/client-s3"')
+    expect(registry).toContain('"status":"unknown"')
+})
