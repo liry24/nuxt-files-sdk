@@ -22,3 +22,17 @@ test('DevTools worker templates reference a separate runtime token without embed
     expect(generated.join('\n')).toContain('process.env["NUXT_FILES_DEVTOOLS_FIXTURE"]')
     expect(generated.join('\n')).toContain("from 'nuxt/server'")
 })
+
+test('DevTools files handler embeds stale-config 503 guard when inputHashes are provided', async () => {
+    generated.length = 0
+    const nuxt = { hook: (_name: string, _callback: unknown) => {} } as unknown as Nuxt
+    await setupFilesDevtools(
+        nuxt,
+        '4',
+        true,
+        { token: 'secret', environmentKey: 'NUXT_FILES_DEVTOOLS_STALE' },
+        { '/app/files.config.ts': 'abc123' },
+    )
+    expect(generated[1]).toContain('developmentConfigCurrent(inputHashes)')
+    expect(generated[1]).toContain('status: 503')
+})

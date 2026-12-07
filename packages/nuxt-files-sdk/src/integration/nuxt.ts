@@ -67,7 +67,7 @@ export interface NuxtFilesIntegrationOptions {
 export const setupNuxtFilesIntegration = async (
     nuxt: Nuxt,
     options: NuxtFilesIntegrationOptions,
-): Promise<{ active: boolean; nitro: boolean }> => {
+): Promise<{ active: boolean; nitro: boolean; inputHashes?: Record<string, string> | undefined }> => {
     const logger = useLogger('nuxt-files-sdk')
     const terminal = useTerminal()
     const configPath = normalizePath(options.configPath)
@@ -314,5 +314,5 @@ declare global {
         )
         addServerHandler({ route: route.path, handler: { nuxt: handler } })
     }
-    return { active: true, nitro: major !== 0 }
+    return { active: true, nitro: major !== 0, inputHashes: nuxt.options.dev ? inputHashes : undefined }
 }
