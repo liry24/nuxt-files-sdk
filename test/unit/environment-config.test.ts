@@ -246,3 +246,42 @@ test('rejects arbitrary call expressions that are not defineFilesConfig', () => 
         expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
     )
 })
+
+test('preserves non-plain objects such as URL, Date, RegExp, and class instances during merge', () => {
+    class CustomClient {
+        readonly name: string
+        constructor(name: string) {
+            this.name = name
+        }
+        describe() {
+            return `client:${this.name}`
+        }
+    }
+    const baseClient = new CustomClient('base')
+    const devClient = new CustomClient('dev')
+    const baseUrl = new URL('https://base.example.test')
+    const devUrl = new URL('https://dev.example.test')
+    const baseDate = new Date('2025-01-01T00:00:00.000Z')
+    const devDate = new Date('2026-01-01T00:00:00.000Z')
+    const basePattern = /^base/u
+    const devPattern = /^dev/u
+
+    const merged = mergeFilesConfig(
+        { storage: { config: { endpoint: devUrl, created: devDate, pattern: devPattern, client: devClient } } },
+        {
+            storage: {
+                adapter: 's3',
+                config: { endpoint: baseUrl, created: baseDate, pattern: basePattern, client: baseClient, keep: true },
+            },
+        },
+    )
+    const config = (merged.storage as { config: Record<string, unknown> }).config
+    expect(config.endpoint).toBe(devUrl)
+    expect((config.endpoint as URL).href).toBe('https://dev.example.test/')
+    expect(config.created).toBe(devDate)
+    expect((config.created as Date).toISOString()).toBe('2026-01-01T00:00:00.000Z')
+    expect(config.pattern).toBe(devPattern)
+    expect(config.client).toBe(devClient)
+    expect((config.client as CustomClient).describe()).toBe('client:dev')
+    expect(config.keep).toBe(true)
+})
