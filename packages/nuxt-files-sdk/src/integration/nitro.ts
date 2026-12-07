@@ -7,16 +7,20 @@ import { getProvider } from 'files-sdk/providers'
 import { formatDiagnostic } from 'nostics'
 
 import { diagnostics as codes } from '../diagnostics'
-import { deploymentTarget } from './dependencies'
+import {
+    AWS_CORE_DEPENDENCIES,
+    AWS_MULTIPART_DEPENDENCY,
+    FETCH_CAPABLE_S3_ADAPTERS,
+    deploymentTarget,
+} from './dependencies'
 import { dependencyIssues, diagnoseDependencies, type DependencyDiagnostic } from './diagnostics'
 import { registerSdkAliases, resolveOwnedSdk, resolvePackage, sdkTypePaths } from './resolve'
 import {
     gatewaySource,
     normalizePath,
     prepareFilesIntegration,
-    registryOptionsSource,
+    configureRegistrySource,
     resolvedSource,
-    runtimeFile,
 } from './shared'
 import { writeChanged as writeFile } from './update'
 
@@ -65,14 +69,6 @@ export interface NitroFilesIntegrationOptions {
     configPath: string
     environments: readonly string[]
 }
-
-const AWS_CORE_DEPENDENCIES = [
-    '@aws-sdk/client-s3',
-    '@aws-sdk/s3-presigned-post',
-    '@aws-sdk/s3-request-presigner',
-] as const
-const AWS_MULTIPART_DEPENDENCY = '@aws-sdk/lib-storage'
-const FETCH_CAPABLE_S3_ADAPTERS = new Set<ProviderSlug>(['minio', 'r2', 'rustfs'])
 
 const awsAdapters = (adapters: ProviderSlug[]): ProviderSlug[] =>
     adapters.filter((adapter) => getProvider(adapter)?.peerDeps.includes('@aws-sdk/client-s3'))
@@ -247,17 +243,14 @@ export const setupNitroFilesIntegration = async (
             writeFile(resolvedPath, resolvedSource(selectedPath, options.environments)),
             writeFile(
                 pluginPath,
-                `import config from ${JSON.stringify(resolvedPath)}
-${providers.imports}
-import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
-
-export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
+                configureRegistrySource({
+                    resolved: resolvedPath,
                     providers,
                     environment,
                     dependencies: development ? dependencies : undefined,
                     callHook: 'nitroApp.hooks.callHook',
-                })})
-`,
+                    exportPrefix: 'export default (nitroApp) => ',
+                }),
             ),
             ...routes.map((route, index) =>
                 writeFile(
@@ -296,13 +289,13 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
     }
     // Bundle the integration and selected native SDK entries, including installed consumers.
     // Development also externalizes local .mjs files unless explicitly inlined.
-    const inline = ((nitro.options.externals ??= {}).inline ??= [])
-    inline.push('nuxt-files-sdk', pluginPath, resolvedPath, selectedPath, ...routePaths)
-    // Nitro's single-file dev build would eagerly import every native provider SDK.
-    if (!development) inline.push('files-sdk')
-    ;((nitro.options.rollupConfig ??= {}).plugins ??= []).push(
-        selectedSourcePlugin({ selected: selectedPath, source: prepared.source, configPath }),
-    )
+    applyNitroBundleOptions(nitro.options, {
+        inline: ['nuxt-files-sdk', pluginPath, resolvedPath, selectedPath, ...routePaths],
+        selected: selectedPath,
+        selectedSource: prepared.source,
+        configPath,
+        development,
+    })
     for (const [index, route] of routes.entries()) {
         ;(nitro.options.handlers ??= []).push({ route: route.path, handler: routePaths[index]! })
     }
@@ -342,6 +335,29 @@ export const selectedSourcePlugin = (options: { selected: string; source: string
 export const inlineNuxtRuntime = (id: string): boolean =>
     id.includes('\\') && /^(?:nuxt|nuxt3|nuxt-nightly)\/dist\//u.test(normalizePath(id).split('node_modules/').at(-1)!)
 
+const applyNitroBundleOptions = (
+    target: Pick<NitroIntegration['options'], 'externals' | 'rollupConfig'>,
+    options: {
+        inline: unknown[]
+        selected: string
+        selectedSource: string
+        configPath: string
+        development: boolean
+    },
+): void => {
+    const inline = ((target.externals ??= {}).inline ??= [])
+    inline.push(...options.inline)
+    // Nitro's single-file dev build would eagerly import every native provider SDK.
+    if (!options.development) inline.push('files-sdk')
+    ;((target.rollupConfig ??= {}).plugins ??= []).push(
+        selectedSourcePlugin({
+            selected: options.selected,
+            source: options.selectedSource,
+            configPath: options.configPath,
+        }),
+    )
+}
+
 /** Native bundle settings stay in the Nitro adapter, including Nuxt's Nitro-backed path. */
 export const wireNuxtNitroOptions = (
     value: unknown,
@@ -363,18 +379,20 @@ export const wireNuxtNitroOptions = (
         { ...config.alias, 'nuxt-files-sdk/runtime': options.runtime, '#nuxt-files-sdk/registry': options.registry },
         options.sdk,
     )
-    const inline = ((config.externals ??= {}).inline ??= [])
-    inline.push('nuxt-files-sdk', options.runtime, options.registry, options.resolved, options.selected)
     // Nitro 2 normalizes the original ID, but checks resolved Windows IDs without normalization.
     // A public inline callback preserves only the runtime prefixes Nuxt already inlines.
-    inline.push(inlineNuxtRuntime)
-    if (!options.development) inline.push('files-sdk')
-    const plugins = ((config.rollupConfig ??= {}).plugins ??= [])
-    plugins.push(
-        selectedSourcePlugin({
-            selected: options.selected,
-            source: options.selectedSource,
-            configPath: options.configPath,
-        }),
-    )
+    applyNitroBundleOptions(config, {
+        inline: [
+            'nuxt-files-sdk',
+            options.runtime,
+            options.registry,
+            options.resolved,
+            options.selected,
+            inlineNuxtRuntime,
+        ],
+        selected: options.selected,
+        selectedSource: options.selectedSource,
+        configPath: options.configPath,
+        development: options.development,
+    })
 }

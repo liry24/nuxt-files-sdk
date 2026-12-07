@@ -1,6 +1,14 @@
+import type { ProviderSlug } from 'files-sdk'
+
 import type { StorageEntry } from '../runtime/normalize'
 
-const aws = ['@aws-sdk/client-s3', '@aws-sdk/s3-presigned-post', '@aws-sdk/s3-request-presigner']
+export const AWS_CORE_DEPENDENCIES = [
+    '@aws-sdk/client-s3',
+    '@aws-sdk/s3-presigned-post',
+    '@aws-sdk/s3-request-presigner',
+] as const
+export const AWS_MULTIPART_DEPENDENCY = '@aws-sdk/lib-storage'
+export const FETCH_CAPABLE_S3_ADAPTERS = new Set<ProviderSlug>(['minio', 'r2', 'rustfs'])
 export interface DependencyRequirement {
     storage?: string
     subpath: string
@@ -47,7 +55,7 @@ export const storageDependencies = (
         ...(entry.name === undefined ? {} : { storage: entry.name }),
     }))
     let usesAws: boolean | undefined = imports.some(({ dependency }) => dependency === '@aws-sdk/client-s3')
-    if (adapter === 'r2' || adapter === 'minio' || adapter === 'rustfs') {
+    if (FETCH_CAPABLE_S3_ADAPTERS.has(adapter)) {
         const binding = adapter === 'r2' ? field(entry.storage.config, 'binding') : undefined
         const client = field(entry.storage.config, 'client')
         usesAws =
@@ -63,7 +71,7 @@ export const storageDependencies = (
         // workerd's default also depends on DOMParser; a preset alone cannot establish that global.
         if (usesAws !== false)
             result.push(
-                ...aws.map((dependency) =>
+                ...AWS_CORE_DEPENDENCIES.map((dependency) =>
                     requirement(
                         dependency,
                         usesAws ? 'required' : 'unknown',
@@ -75,7 +83,7 @@ export const storageDependencies = (
     if (usesAws !== false)
         result.push(
             requirement(
-                '@aws-sdk/lib-storage',
+                AWS_MULTIPART_DEPENDENCY,
                 usesAws ? 'conditional' : 'unknown',
                 'Multipart, progress or unknown-length uploads only',
             ),
