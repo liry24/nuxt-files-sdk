@@ -180,6 +180,21 @@ const renderBreadcrumbs = (): void => {
     breadcrumbs.replaceChildren(...nodes)
 }
 
+const rowActionButton = (
+    label: string,
+    action: 'download' | 'delete' | 'folder',
+    key: string,
+    className = 'row-action',
+): HTMLButtonElement => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = className
+    button.textContent = label
+    button.dataset.action = action
+    button.dataset.key = key
+    return button
+}
+
 const fileRow = (file: FileInfo): HTMLTableRowElement => {
     const row = document.createElement('tr')
     const name = document.createElement('td')
@@ -194,8 +209,8 @@ const fileRow = (file: FileInfo): HTMLTableRowElement => {
     const actions = document.createElement('td')
     actions.className = 'actions'
     actions.append(
-        actionButton('Download', () => void downloadFile(file.key)),
-        ...(access.write ? [actionButton('Delete', () => void deleteFile(file.key))] : []),
+        rowActionButton('Download', 'download', file.key),
+        ...(access.write ? [rowActionButton('Delete', 'delete', file.key)] : []),
     )
     row.append(name, size, type, modified, actions)
     return row
@@ -205,12 +220,7 @@ const folderRow = (folder: string): HTMLTableRowElement => {
     const row = document.createElement('tr')
     const name = document.createElement('td')
     name.className = 'file-name'
-    const button = actionButton(`📁 ${displayName(folder)}`, () => {
-        browser.navigate(browser.storage, folder)
-        void loadFiles()
-    })
-    button.className = 'folder'
-    name.append(button)
+    name.append(rowActionButton(`📁 ${displayName(folder)}`, 'folder', folder, 'folder'))
     const details = document.createElement('td')
     details.colSpan = 4
     details.className = 'folder-detail'
@@ -520,6 +530,21 @@ const initializeBridge = async (): Promise<void> => {
     } catch {}
 }
 
+filesBody.addEventListener('click', (event) => {
+    const target =
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-action]') : null
+    if (!target) return
+    const key = target.dataset.key
+    if (key === undefined) return
+    if (target.dataset.action === 'folder') {
+        browser.navigate(browser.storage, key)
+        void loadFiles()
+    } else if (target.dataset.action === 'download') {
+        void downloadFile(key)
+    } else if (target.dataset.action === 'delete') {
+        void deleteFile(key)
+    }
+})
 storageSelect.addEventListener('change', () => {
     initializationId++
     initializationController?.abort()
