@@ -78,22 +78,24 @@ const publicEntry = (info: PackageInfo, specifier: string, conditions: string[])
     // so installing/replacing a dependency during development cannot retain a stale result.
     try {
         const suffix = specifier.slice(info.manifest.name.length)
-        const target = info.manifest.exports
-            ? resolveExports(info.manifest as Parameters<typeof resolveExports>[0], `.${suffix}`, {
-                  conditions,
+        const effectiveConditions = conditions.includes('default') ? conditions : [...conditions, 'default']
+        const targets = info.manifest.exports
+            ? (resolveExports(info.manifest as Parameters<typeof resolveExports>[0], `.${suffix}`, {
+                  conditions: effectiveConditions,
                   unsafe: true,
-              })?.[0]
-            : suffix
-              ? `.${suffix}`
-              : info.manifest.main || './index.js'
-        if (!target) return undefined
-        return resolveModulePath(new URL(target, pathToFileURL(info.manifestPath)).href, {
-            conditions,
-            cache: false,
-            try: true,
-            extensions: ['.js', '.json', '.node'],
-            suffixes: ['', '/index'],
-        })
+              }) ?? [])
+            : [suffix ? `.${suffix}` : info.manifest.main || './index.js']
+        for (const target of targets) {
+            const resolved = resolveModulePath(new URL(target, pathToFileURL(info.manifestPath)).href, {
+                conditions: effectiveConditions,
+                cache: false,
+                try: true,
+                extensions: ['.js', '.mjs', '.cjs', '.json', '.node'],
+                suffixes: ['', '/index'],
+            })
+            if (resolved) return resolved
+        }
+        return undefined
     } catch {
         return undefined
     }

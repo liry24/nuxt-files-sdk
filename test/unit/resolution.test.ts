@@ -83,3 +83,21 @@ test('resolves optional peers installed in an isolated app root when not visible
         package: { manifest: { name: '@aws-sdk/client-s3', version: '3.1080.0' } },
     })
 })
+
+test('matches default export conditions, iterates fallback arrays, and resolves .mjs/.cjs extensions', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'files-resolve-exports-'))
+    directories.push(root)
+    const from = pathToFileURL(resolve(root, 'package.json'))
+
+    await makePackage(root, 'default-only-pkg', '1.0.0', { '.': { default: './index.js' } })
+    expect(resolvePackage('default-only-pkg', from).status).toBe('resolved')
+
+    await makePackage(root, 'fallback-array-pkg', '1.0.0', { '.': ['./missing.js', './index.js'] })
+    expect(resolvePackage('fallback-array-pkg', from).status).toBe('resolved')
+
+    const noExports = resolve(root, 'node_modules', 'mjs-no-exports')
+    await mkdir(noExports, { recursive: true })
+    await writeFile(resolve(noExports, 'package.json'), JSON.stringify({ name: 'mjs-no-exports', version: '1.0.0' }))
+    await writeFile(resolve(noExports, 'client.mjs'), '')
+    expect(resolvePackage('mjs-no-exports/client', from).status).toBe('resolved')
+})
