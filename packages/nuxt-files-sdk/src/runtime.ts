@@ -23,18 +23,12 @@ export function useServerFiles(name?: string): Files {
 
 type FilesInput<Name extends string = Extract<keyof NuxtFilesStorageRegistry, string>> = Files | Name
 
+const resolveFiles = (value: FilesInput): Files => (typeof value === 'string' ? getFiles(value) : value)
+
 /** Delegate a mirror operation to the native Files SDK. */
 export const syncFiles = (source: FilesInput, destination: FilesInput, options?: SyncOptions) =>
-    sync(
-        typeof source === 'string' ? getFiles(source) : source,
-        typeof destination === 'string' ? getFiles(destination) : destination,
-        options,
-    )
+    sync(resolveFiles(source), resolveFiles(destination), options)
 
 /** Delegate a transfer operation to the native Files SDK. */
 export const transferFiles = (source: FilesInput, destination: FilesInput, options?: TransferOptions) =>
-    transfer(
-        typeof source === 'string' ? getFiles(source) : source,
-        typeof destination === 'string' ? getFiles(destination) : destination,
-        options,
-    )
+    transfer(resolveFiles(source), resolveFiles(destination), options)

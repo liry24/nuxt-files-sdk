@@ -2,7 +2,7 @@ import type { ProviderSlug } from 'files-sdk'
 import { getProvider, listEnvVars } from 'files-sdk/providers'
 
 import { diagnostics } from '../diagnostics'
-import { normalizeFilesConfig } from '../runtime/normalize'
+import { normalizeFilesConfig, type StorageEntry } from '../runtime/normalize'
 import { loadFilesConfig, readFilesConfigSource, type FilesConfigLoaderOptions } from './load'
 import { pruneFilesConfigSource } from './prune'
 
@@ -79,9 +79,17 @@ export const prepareFilesConfig = async (options: FilesConfigLoaderOptions) => {
         return undefined
     }
     const source = options.injectImports ? (await options.injectImports(original, options.configPath)).code : original
-    const config = await loadFilesConfig({ ...options, source, injectImports: undefined })
+    let normalized: Map<string | undefined, StorageEntry> | undefined
+    const config = await loadFilesConfig({
+        ...options,
+        source,
+        injectImports: undefined,
+        onEntries: (value) => {
+            normalized = value
+        },
+    })
     if (!config) return undefined
-    const entries = normalizeFilesConfig(config)
+    const entries = normalized ?? normalizeFilesConfig(config)
     const adapters = selectedAdapters(config, entries)
     return {
         entries,
