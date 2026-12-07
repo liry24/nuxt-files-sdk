@@ -12,6 +12,7 @@ import { packageName, sdkEntry, type PackageInfo } from './resolve'
 export const configSources = (filename: string, aliases: Record<string, string> = {}) => {
     const files = new Set<string>()
     const sdkImports = new Set<string>()
+    const aliasKeys = Object.keys(aliases).toSorted((a, b) => b.length - a.length)
     const visit = (path: string) => {
         path = resolve(path)
         if (files.has(path)) return
@@ -27,13 +28,9 @@ export const configSources = (filename: string, aliases: Record<string, string> 
                 sdkImports.add(specifier.slice(1))
                 continue
             }
-            const alias = Object.keys(aliases)
-                .toSorted((a, b) => b.length - a.length)
-                .find((key) =>
-                    key.endsWith('/')
-                        ? specifier.startsWith(key)
-                        : specifier === key || specifier.startsWith(`${key}/`),
-                )
+            const alias = aliasKeys.find((key) =>
+                key.endsWith('/') ? specifier.startsWith(key) : specifier === key || specifier.startsWith(`${key}/`),
+            )
             const target = alias ? aliases[alias]! + specifier.slice(alias.length) : specifier
             if (!target.startsWith('.') && !isAbsolute(target)) continue
             const entry = resolveModulePath(target, {
