@@ -4,6 +4,8 @@ import { resolve } from 'node:path'
 
 import { expect, test, vi } from 'vite-plus/test'
 
+import { pruneFilesConfigSource } from '../../packages/nuxt-files-sdk/src/config/prune'
+import { diagnostics } from '../../packages/nuxt-files-sdk/src/diagnostics'
 import type { DependencyRequirement } from '../../packages/nuxt-files-sdk/src/integration/dependencies'
 import { dependencyIssues, diagnoseDependencies } from '../../packages/nuxt-files-sdk/src/integration/diagnostics'
 import type { PackageInfo } from '../../packages/nuxt-files-sdk/src/integration/resolve'
@@ -77,4 +79,25 @@ test('diagnoses from the SDK importer silently and only reports changed, confirm
     } finally {
         await rm(root, { recursive: true, force: true })
     }
+})
+
+test('provides contextual fix messages for config source syntax errors and dependency diagnostics without a command', () => {
+    expect(() => pruneFilesConfigSource('export default { storage:', 'files.config.ts', [])).toThrow(
+        expect.objectContaining({
+            code: 'NUXT_FILES_CONFIG_SOURCE',
+            fix: 'Fix the syntax error in files.config.ts.',
+        }),
+    )
+    expect(() =>
+        pruneFilesConfigSource("export default { storage: { adapter: 'memory' }, $env: 1 }", 'files.config.ts', []),
+    ).toThrow(
+        expect.objectContaining({
+            code: 'NUXT_FILES_CONFIG_SOURCE',
+            fix: 'Set $env to a static object mapping environment names to override objects.',
+        }),
+    )
+    const fallback = diagnostics.NUXT_FILES_DEPENDENCIES({ details: 'test-peer unresolved' })
+    expect(fallback.fix).toContain('peer dependency')
+    const explicit = diagnostics.NUXT_FILES_DEPENDENCIES({ details: 'test-peer missing', command: 'bun add test-peer' })
+    expect(explicit.fix).toBe('bun add test-peer')
 })

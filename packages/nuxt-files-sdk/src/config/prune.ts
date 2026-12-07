@@ -99,7 +99,10 @@ export const pruneFilesConfigSource = (source: string, configPath: string, envir
     const isCjs = configPath.endsWith('.cjs')
     const parsed = parseSync(configPath, source, { sourceType: isCjs ? 'script' : 'module', lang: isCjs ? 'js' : 'ts' })
     if (parsed.errors.length > 0) {
-        throw diagnostics.NUXT_FILES_CONFIG_SOURCE({ reason: parsed.errors[0]!.message })
+        throw diagnostics.NUXT_FILES_CONFIG_SOURCE({
+            reason: parsed.errors[0]!.message,
+            fix: 'Fix the syntax error in files.config.ts.',
+        })
     }
     const body = parsed.program.body
     const exported = findExportedExpression(body)
@@ -123,7 +126,10 @@ export const pruneFilesConfigSource = (source: string, configPath: string, envir
         if (key === '$env' && property.type === 'Property') {
             const env = unwrap(property.value)
             if (env.type !== 'ObjectExpression')
-                throw diagnostics.NUXT_FILES_CONFIG_SOURCE({ reason: '$env must be an object.' })
+                throw diagnostics.NUXT_FILES_CONFIG_SOURCE({
+                    reason: '$env must be an object.',
+                    fix: 'Set $env to a static object mapping environment names to override objects.',
+                })
             for (const entry of env.properties) {
                 const name = keyOf(entry)
                 if (name === undefined) {
