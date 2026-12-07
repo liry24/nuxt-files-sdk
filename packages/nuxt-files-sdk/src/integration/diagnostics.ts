@@ -30,7 +30,9 @@ export const diagnoseDependencies = (
             Object.keys(aliases).some(
                 (alias) =>
                     !shims.includes(alias) &&
-                    (requirement.dependency === alias || requirement.dependency.startsWith(`${alias}/`)),
+                    (alias.endsWith('/')
+                        ? requirement.dependency.startsWith(alias)
+                        : requirement.dependency === alias || requirement.dependency.startsWith(`${alias}/`)),
             )
         ) {
             return { ...base, status: 'unknown' }

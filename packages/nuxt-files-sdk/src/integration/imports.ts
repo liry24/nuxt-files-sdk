@@ -29,7 +29,11 @@ export const configSources = (filename: string, aliases: Record<string, string> 
             }
             const alias = Object.keys(aliases)
                 .toSorted((a, b) => b.length - a.length)
-                .find((key) => specifier === key || specifier.startsWith(`${key}/`))
+                .find((key) =>
+                    key.endsWith('/')
+                        ? specifier.startsWith(key)
+                        : specifier === key || specifier.startsWith(`${key}/`),
+                )
             const target = alias ? aliases[alias]! + specifier.slice(alias.length) : specifier
             if (!target.startsWith('.') && !isAbsolute(target)) continue
             const entry = resolveModulePath(target, {
@@ -72,8 +76,16 @@ export const subpathDependencies = (sdk: PackageInfo, subpath: string): Dependen
         if (seen.has(filename)) return
         seen.add(filename)
         for (const specifier of sourceImports(filename, readFileSync(filename, 'utf8'))) {
-            if (specifier.startsWith('.')) visit(resolve(dirname(filename), specifier))
-            else if (sdk.manifest.peerDependencies?.[packageName(specifier)]) found.add(specifier)
+            if (specifier.startsWith('.')) {
+                const entry = resolveModulePath(specifier, {
+                    from: pathToFileURL(filename),
+                    cache: false,
+                    try: true,
+                    extensions: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'],
+                    suffixes: ['', '/index'],
+                })
+                if (entry) visit(entry)
+            } else if (sdk.manifest.peerDependencies?.[packageName(specifier)]) found.add(specifier)
         }
     }
     visit(sdkEntry(sdk, subpath))

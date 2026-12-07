@@ -335,3 +335,10 @@ test('registry.dev.mjs reflects dependency diagnostics updated during nitro:init
     expect(registry).toContain('"@aws-sdk/client-s3"')
     expect(registry).toContain('"status":"unknown"')
 })
+
+test('does not inject duplicate defineFilesConfig import when exported locally', async () => {
+    const { active } = await setup(
+        "export const defineFilesConfig = <T>(value: T) => value\nexport default defineFilesConfig({ storage: { adapter: 'memory' } })",
+    )
+    expect(active).toBe(true)
+})
