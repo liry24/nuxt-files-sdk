@@ -1,10 +1,10 @@
 import type { RequestEvent } from '@nuxt/schema'
 import type { Files } from 'files-sdk'
 import { createFilesRouter, type FilesOperation } from 'files-sdk/api'
+import { Diagnostic } from 'nostics'
 
 import { useServerFiles } from '../runtime'
 import { runtimeDiagnostics } from '../runtime/diagnostics'
-import { inspectFiles } from '../runtime/internal'
 import { authorizeFilesDevtoolsRequest, isAllowedDevtoolsOrigin } from './auth'
 import { FILES_DEVTOOLS_MAX_UPLOAD_SIZE } from './paths'
 
@@ -22,15 +22,14 @@ const getFiles: (name?: string) => Files = useServerFiles
 
 const resolveFiles = (request: Request): Files => {
     const requested = new URL(request.url).searchParams.get('storage') ?? undefined
-    const storages = inspectFiles().storages
-    if (storages.length === 1 && storages[0]?.name === undefined) {
-        if (requested !== undefined) throw runtimeDiagnostics.NUXT_FILES_UNKNOWN_STORAGE({ name: requested })
-        return getFiles()
+    try {
+        return getFiles(requested)
+    } catch (error) {
+        if (error instanceof Diagnostic && error.code === 'NUXT_FILES_STORAGE_NAME_REQUIRED') {
+            throw runtimeDiagnostics.NUXT_FILES_UNKNOWN_STORAGE({ name: requested })
+        }
+        throw error
     }
-    if (requested === undefined || !storages.some(({ name }) => name === requested)) {
-        throw runtimeDiagnostics.NUXT_FILES_UNKNOWN_STORAGE({ name: requested })
-    }
-    return getFiles(requested)
 }
 
 export const createFilesDevtoolsHandler = (write: boolean) => {
