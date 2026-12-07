@@ -61,6 +61,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const inputHashes = Object.fromEntries(graph.files.map((path) => [path, fileHash(path)]))
     const previous = dependencySession(options.rootDir)
     let watcher: ReturnType<typeof watchFiles> | undefined
+    let restarting = false
     const prepare = async () => {
         let unconfigured = false
         const result = await prepareFilesConfig({
@@ -112,9 +113,15 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
             ],
             async () => {
                 watcher?.add(configSources(configPath, options.aliases()).files)
+                if (restarting) return
                 // Keep the current watcher alive while invalid config is being repaired.
                 await task('Updating Files configuration', prepare)
-                await options.restart()
+                restarting = true
+                try {
+                    await options.restart()
+                } finally {
+                    restarting = false
+                }
             },
             (error) =>
                 warn(
@@ -124,6 +131,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
                           ? error.message
                           : String(error),
                 ),
+            inputHashes,
         )
         options.onClose(() => watcher?.close())
     }
