@@ -21,27 +21,36 @@ export const diagnoseDependencies = (
     aliases: Record<string, string> = {},
     shims: readonly string[] = [],
     searchRoots: readonly string[] = [],
-): DependencyDiagnostic[] =>
-    requirements.map((requirement) => {
+): DependencyDiagnostic[] => {
+    const shimSet = new Set(shims)
+    const activeAliases = Object.keys(aliases).filter((alias) => !shimSet.has(alias))
+    const rootOrigins = searchRoots.map((root) => pathToFileURL(resolve(root, 'package.json')))
+    const subpathOrigins = new Map<string, URL[]>()
+    const resolvedCache = new Map<string, ReturnType<typeof resolvePackage>>()
+    return requirements.map((requirement) => {
         const range = sdk.manifest.peerDependencies?.[packageName(requirement.dependency)]
         const base = { ...requirement, ...(range ? { range } : {}) }
         if (requirement.necessity !== 'required') return { ...base, status: 'unknown' }
         if (
-            Object.keys(aliases).some(
-                (alias) =>
-                    !shims.includes(alias) &&
-                    (alias.endsWith('/')
-                        ? requirement.dependency.startsWith(alias)
-                        : requirement.dependency === alias || requirement.dependency.startsWith(`${alias}/`)),
+            activeAliases.some((alias) =>
+                alias.endsWith('/')
+                    ? requirement.dependency.startsWith(alias)
+                    : requirement.dependency === alias || requirement.dependency.startsWith(`${alias}/`),
             )
         ) {
             return { ...base, status: 'unknown' }
         }
-        const origins = [
-            pathToFileURL(sdkEntry(sdk, requirement.subpath)),
-            ...searchRoots.map((root) => pathToFileURL(resolve(root, 'package.json'))),
-        ]
-        const resolved = resolvePackage(requirement.dependency, origins, requirement.conditions)
+        let origins = subpathOrigins.get(requirement.subpath)
+        if (!origins) {
+            origins = [pathToFileURL(sdkEntry(sdk, requirement.subpath)), ...rootOrigins]
+            subpathOrigins.set(requirement.subpath, origins)
+        }
+        const cacheKey = JSON.stringify([requirement.dependency, requirement.subpath, requirement.conditions ?? null])
+        let resolved = resolvedCache.get(cacheKey)
+        if (!resolved) {
+            resolved = resolvePackage(requirement.dependency, origins, requirement.conditions)
+            resolvedCache.set(cacheKey, resolved)
+        }
         if (resolved.status !== 'resolved') return { ...base, status: resolved.status }
         const version = resolved.package.manifest.version
         if (!version || !range) return { ...base, status: 'unknown' }
@@ -51,6 +60,7 @@ export const diagnoseDependencies = (
             return { ...base, status: 'unknown' }
         }
     })
+}
 
 export interface DependencyIssues {
     message: string
