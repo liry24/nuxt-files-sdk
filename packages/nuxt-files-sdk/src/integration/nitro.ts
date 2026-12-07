@@ -103,7 +103,12 @@ const awsVirtualId = (dependency: string): string =>
 /** Alias missing optional AWS engines to throwing virtual modules on Nitro 2 workerd presets. */
 export const wireNuxtNitroAwsOptions = (
     value: unknown,
-    options: { sdk: ReturnType<typeof resolveOwnedSdk>; adapters: ProviderSlug[]; nitroMajor: number },
+    options: {
+        sdk: ReturnType<typeof resolveOwnedSdk>
+        adapters: ProviderSlug[]
+        nitroMajor: number
+        searchRoots?: readonly string[] | undefined
+    },
 ): string[] => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const nitro = value as Pick<NitroIntegration, 'options'>
@@ -120,7 +125,10 @@ export const wireNuxtNitroAwsOptions = (
         preset: nitro.options.preset,
         resolvable: (dependency) =>
             Object.hasOwn(aliases, dependency) ||
-            resolvePackage(dependency, pathToFileURL(options.sdk.manifestPath)).status === 'resolved',
+            resolvePackage(dependency, [
+                pathToFileURL(options.sdk.manifestPath),
+                ...(options.searchRoots ?? []).map((root) => pathToFileURL(resolve(root, 'package.json'))),
+            ]).status === 'resolved',
     })
     for (const dependency of missing) {
         const id = awsVirtualId(dependency)
@@ -189,8 +197,20 @@ export const setupNitroFilesIntegration = async (
     if (!integration) return false
     const { prepared, inputHashes, requirements, previous } = integration
     const { routes, providers, environment } = prepared
-    const awsShims = wireNuxtNitroAwsOptions(nitro, { sdk, adapters: prepared.adapters, nitroMajor: major })
-    const dependencies = diagnoseDependencies(sdk, requirements(nitro.options.preset), nitro.options.alias, awsShims)
+    const searchRoots = [nitro.options.rootDir, ...(nitro.options.workspaceDir ? [nitro.options.workspaceDir] : [])]
+    const awsShims = wireNuxtNitroAwsOptions(nitro, {
+        sdk,
+        adapters: prepared.adapters,
+        nitroMajor: major,
+        searchRoots,
+    })
+    const dependencies = diagnoseDependencies(
+        sdk,
+        requirements(nitro.options.preset),
+        nitro.options.alias,
+        awsShims,
+        searchRoots,
+    )
     report(dependencies, previous)
 
     const directory = resolve(nitro.options.rootDir, nitro.options.buildDir, 'nuxt-files-sdk')

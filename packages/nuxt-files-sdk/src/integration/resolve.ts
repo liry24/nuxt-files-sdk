@@ -33,21 +33,27 @@ export const packageName = (specifier: string): string =>
         .join('/')
 
 /** Find a package's manifest from its importer; a package can expose only subpaths, so never resolve its root. */
-export const packageInfo = (specifier: string, from: URL): PackageInfo | undefined => {
+export const packageInfo = (specifier: string, from: URL | readonly URL[]): PackageInfo | undefined => {
     const name = packageName(specifier)
-    for (const directory of createRequire(from).resolve.paths(name) ?? []) {
-        const path = join(directory, name, 'package.json')
-        if (!existsSync(path)) continue
-        const manifest: PackageManifest = JSON.parse(readFileSync(path, 'utf8'))
-        if (manifest.name !== name) continue
-        const manifestPath = realpathSync(path)
-        return { manifest, manifestPath, root: dirname(manifestPath) }
+    const origins = Array.isArray(from) ? from : [from]
+    const visited = new Set<string>()
+    for (const origin of origins) {
+        for (const directory of createRequire(origin).resolve.paths(name) ?? []) {
+            if (visited.has(directory)) continue
+            visited.add(directory)
+            const path = join(directory, name, 'package.json')
+            if (!existsSync(path)) continue
+            const manifest: PackageManifest = JSON.parse(readFileSync(path, 'utf8'))
+            if (manifest.name !== name) continue
+            const manifestPath = realpathSync(path)
+            return { manifest, manifestPath, root: dirname(manifestPath) }
+        }
     }
     return undefined
 }
 export const resolvePackage = (
     specifier: string,
-    from: URL,
+    from: URL | readonly URL[],
     conditions: string[] = ['node', 'import'],
 ):
     | { status: 'resolved'; entry: string; package: PackageInfo }

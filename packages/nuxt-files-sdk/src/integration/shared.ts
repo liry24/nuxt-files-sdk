@@ -89,7 +89,11 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     } catch (error) {
         try {
             const requirements = graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath))
-            await options.reportDependencies(diagnoseDependencies(sdk, requirements, options.aliases()), previous)
+            const searchRoots = [options.rootDir, ...(options.workspaceDir ? [options.workspaceDir] : [])]
+            await options.reportDependencies(
+                diagnoseDependencies(sdk, requirements, options.aliases(), [], searchRoots),
+                previous,
+            )
         } catch {
             /* Supplementary advice must not replace the original configuration error. */
         }
@@ -142,7 +146,15 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     // An installed or replaced dependency re-runs preparation and its diagnostics.
     watcher?.add(
         requirements().flatMap(({ dependency, conditions }) => {
-            const result = resolvePackage(dependency, pathToFileURL(sdk.manifestPath), conditions)
+            const searchRoots = [options.rootDir, ...(options.workspaceDir ? [options.workspaceDir] : [])]
+            const result = resolvePackage(
+                dependency,
+                [
+                    pathToFileURL(sdk.manifestPath),
+                    ...searchRoots.map((root) => pathToFileURL(resolve(root, 'package.json'))),
+                ],
+                conditions,
+            )
             return result.status === 'missing' ? [] : [result.package.manifestPath]
         }),
     )

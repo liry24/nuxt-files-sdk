@@ -123,17 +123,23 @@ export const setupNuxtFilesIntegration = async (
 
     // This observes native development shutdown; Registry initialization stays in generated runtime imports.
     if (nuxt.options.dev && major === 2) nuxt.hook('nitro:init', stopNitroDevReloadOnClose)
+    const searchRoots = [nuxt.options.rootDir, ...(nuxt.options.workspaceDir ? [nuxt.options.workspaceDir] : [])]
     let awsShims: string[] = []
     if (major === 2 && usesAwsSdk(prepared.adapters)) {
         nuxt.hook('nitro:init', (nitro) => {
-            awsShims = wireNuxtNitroAwsOptions(nitro, { sdk, adapters: prepared.adapters, nitroMajor: major })
+            awsShims = wireNuxtNitroAwsOptions(nitro, {
+                sdk,
+                adapters: prepared.adapters,
+                nitroMajor: major,
+                searchRoots,
+            })
         })
     }
     const preset =
         'preset' in nuxt.options.nitro && typeof nuxt.options.nitro.preset === 'string'
             ? nuxt.options.nitro.preset
             : undefined
-    const diagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases())
+    const diagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
     // Report its requirements only after that resolution and compatibility alias registration.
     if (!major) await report(diagnostics, previous)
@@ -142,7 +148,13 @@ export const setupNuxtFilesIntegration = async (
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const native = value as { options: { preset: string; alias: Record<string, string> } }
             await report(
-                diagnoseDependencies(sdk, requirements(native.options.preset), native.options.alias, awsShims),
+                diagnoseDependencies(
+                    sdk,
+                    requirements(native.options.preset),
+                    native.options.alias,
+                    awsShims,
+                    searchRoots,
+                ),
                 previous,
             )
         })
