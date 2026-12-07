@@ -265,26 +265,42 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             })
         }
         const resolvedPlugins = plugins
+        const onAction =
+            storage.hooks?.onAction || this.#hooks.onAction
+                ? (event: FilesActionEvent) =>
+                      runHooks(
+                          () => storage.hooks?.onAction?.(event),
+                          () => this.#hooks.onAction?.(event, name),
+                      )
+                : undefined
+        const onError =
+            storage.hooks?.onError || this.#hooks.onError
+                ? (event: FilesErrorEvent) =>
+                      runHooks(
+                          () => storage.hooks?.onError?.(event),
+                          () => this.#hooks.onError?.(event, name),
+                      )
+                : undefined
+        const onRetry =
+            storage.hooks?.onRetry || this.#hooks.onRetry
+                ? (event: FilesRetryEvent) =>
+                      runHooks(
+                          () => storage.hooks?.onRetry?.(event),
+                          () => this.#hooks.onRetry?.(event, name),
+                      )
+                : undefined
+        const hooks =
+            onAction || onError || onRetry
+                ? {
+                      ...(onAction ? { onAction } : {}),
+                      ...(onError ? { onError } : {}),
+                      ...(onRetry ? { onRetry } : {}),
+                  }
+                : undefined
         const files = createFiles({
             adapter,
             ...nativeFilesOptions(storage),
-            hooks: {
-                onAction: (event) =>
-                    runHooks(
-                        () => storage.hooks?.onAction?.(event),
-                        () => this.#hooks.onAction?.(event, name),
-                    ),
-                onError: (event) =>
-                    runHooks(
-                        () => storage.hooks?.onError?.(event),
-                        () => this.#hooks.onError?.(event, name),
-                    ),
-                onRetry: (event) =>
-                    runHooks(
-                        () => storage.hooks?.onRetry?.(event),
-                        () => this.#hooks.onRetry?.(event, name),
-                    ),
-            },
+            ...(hooks ? { hooks } : {}),
             ...(resolvedPlugins ? { plugins: resolvedPlugins } : {}),
         })
         if (resolvedPlugins) entry.pluginNames = resolvedPlugins.map((plugin) => plugin.name)

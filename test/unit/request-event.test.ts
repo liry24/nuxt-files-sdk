@@ -58,3 +58,9 @@ test('nitroRequestEvent defaults missing context and handles relative request UR
     expect(event.url.pathname).toBe('/gateway')
     expect(event.url.searchParams.get('cursor')).toBe('1')
 })
+
+test('nitroResponse returns original Response untouched when portable event.res is unmodified', () => {
+    const event = nitroRequestEvent(new Request('https://files.test/gateway'), {})
+    const original = new Response('ok', { status: 200, headers: { 'x-sdk': '1' } })
+    expect(nitroResponse(original, event)).toBe(original)
+})
