@@ -188,3 +188,35 @@ describe('NUXT_ environment bridge', () => {
         expect(process.env.S3_ACCESS_KEY_ID).toBeUndefined()
     })
 })
+
+test('withNuxtEnvironment skips bridging when process is unavailable and rolls back partial writes on error', () => {
+    vi.stubGlobal('process', undefined)
+    try {
+        expect(withNuxtEnvironment([['TEST_KEY']], () => 'ok')).toBe('ok')
+    } finally {
+        vi.unstubAllGlobals()
+    }
+
+    const backing: Record<string, string | undefined> = {
+        NUXT_FIRST_KEY: 'first',
+        NUXT_SECOND_KEY: 'second',
+    }
+    const envProxy = new Proxy(backing, {
+        set(target, prop, value: string) {
+            if (prop === 'SECOND_KEY') throw new TypeError('read-only env')
+            target[String(prop)] = value
+            return true
+        },
+        deleteProperty(target, prop) {
+            delete target[String(prop)]
+            return true
+        },
+    })
+    vi.stubGlobal('process', { env: envProxy })
+    try {
+        expect(() => withNuxtEnvironment([['FIRST_KEY'], ['SECOND_KEY']], () => 'never')).toThrow('read-only env')
+        expect(backing.FIRST_KEY).toBeUndefined()
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
