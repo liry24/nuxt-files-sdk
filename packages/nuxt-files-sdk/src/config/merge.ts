@@ -1,8 +1,12 @@
-import { isObject } from '../runtime/normalize'
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null
+}
 
 const merge = (override: unknown, base: unknown, scope?: 'root' | 'storage' | 'entry'): unknown => {
     if (override === undefined) return base
-    if (!isObject(override) || !isObject(base)) return override
+    if (!isPlainObject(override) || !isPlainObject(base)) return override
     const adapter = override.adapter ?? base.adapter
     const storageEntry =
         scope === 'entry' || (scope === 'storage' && (typeof adapter === 'string' || typeof adapter === 'function'))
@@ -27,7 +31,7 @@ const merge = (override: unknown, base: unknown, scope?: 'root' | 'storage' | 'e
 export const mergeFilesConfig = (...sources: unknown[]): Record<string, unknown> =>
     sources.reduceRight<Record<string, unknown>>((base, source) => {
         const value = merge(source, base, 'root')
-        return isObject(value) ? value : base
+        return isPlainObject(value) ? value : base
     }, {})
 
 /**
@@ -38,7 +42,7 @@ export const selectFilesEnvironment = (
     raw: Record<string, unknown>,
     environments: readonly string[],
 ): Record<string, unknown> => {
-    const named = isObject(raw.$env) ? raw.$env : {}
+    const named = isPlainObject(raw.$env) ? raw.$env : {}
     return mergeFilesConfig(
         ...environments.flatMap((name) => [raw[`$${name}`], named[name]]).toReversed(),
         Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('$'))),
