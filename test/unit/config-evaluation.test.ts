@@ -280,3 +280,60 @@ export default { direct: directRead(), linked: linkedRead() }`,
     expect(config.default).toEqual({ direct: 7, linked: 7 })
     expect(counter).toEqual({ root: 1, helper: 1 })
 })
+
+test('handles trailing-slash aliases, skips inline type-only imports, and rejects sync require during async import', async () => {
+    const root = await directory()
+    const helpers = resolve(root, 'helpers')
+    await mkdir(helpers, { recursive: true })
+    const valueFile = resolve(helpers, 'value.mjs')
+    const typeOnlyFile = resolve(helpers, 'types.ts')
+    const configPath = resolve(root, 'files.config.ts')
+    const counter = { typeRuns: 0 }
+    vi.stubGlobal('filesConfigRuns', counter)
+
+    await writeFile(typeOnlyFile, 'globalThis.filesConfigRuns.typeRuns++; export type Label = string')
+    for (const revision of [1, 2]) {
+        await writeFile(valueFile, `export const revision = ${revision}`)
+        await writeFile(
+            configPath,
+            `import { revision } from '~/value.mjs'
+import { type Label } from '~/types.ts'
+const label: Label = String(revision)
+export default { storage: { adapter: 'memory', prefix: label } }`,
+        )
+        const config = await loadFilesConfig({
+            configPath,
+            environments: ['production'],
+            alias: { '~/': `${helpers}/` },
+        })
+        expect(config?.storage).toMatchObject({ prefix: String(revision) })
+    }
+    expect(counter.typeRuns).toBe(0)
+
+    const asyncHelper = resolve(root, 'async-helper.mjs')
+    const cjsReader = resolve(root, 'reader.cjs')
+    const mixedConfig = resolve(root, 'mixed.config.mjs')
+    await writeFile(
+        asyncHelper,
+        `await new Promise((resolve) => setTimeout(resolve, 15))
+export const ready = true`,
+    )
+    await writeFile(cjsReader, `module.exports = () => require('./async-helper.mjs')`)
+    await writeFile(
+        mixedConfig,
+        `import readSync from './reader.cjs'
+const pendingImport = import('./async-helper.mjs')
+let syncError
+try {
+    readSync()
+} catch (error) {
+    syncError = error instanceof Error ? error.message : String(error)
+}
+const resolved = await pendingImport
+export default { syncError, ready: resolved.ready }`,
+    )
+    const evaluate = await evaluator()
+    const mixed = (await evaluate(mixedConfig)) as { default: { syncError: string; ready: boolean } }
+    expect(mixed.default.syncError).toContain('Cannot synchronously require')
+    expect(mixed.default.ready).toBe(true)
+})

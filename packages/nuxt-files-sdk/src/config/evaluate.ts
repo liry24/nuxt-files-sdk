@@ -15,6 +15,7 @@ interface SourceNode {
     arguments?: SourceNode[]
     importKind?: string
     exportKind?: string
+    specifiers?: Array<{ importKind?: string; exportKind?: string }>
 }
 interface SourcePath {
     node: SourceNode
@@ -68,7 +69,9 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
         id.startsWith('.') ||
         isAbsolute(id) ||
         id.startsWith('file:') ||
-        Object.keys(alias).some((key) => id === key || id.startsWith(`${key}/`))
+        Object.keys(alias).some((key) =>
+            key.endsWith('/') ? id.startsWith(key) : id === key || id.startsWith(`${key}/`),
+        )
     const sourceFile = (id: string, filename: string) =>
         sourceSpecifier(id) &&
         !roots.some((root) => normalize(filename) === root || normalize(filename).startsWith(`${root}/`))
@@ -91,10 +94,17 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
                         const origin = opts.filename
                         if (!origin) throw new Error('Files config source has no filename.')
                         const rewriteStatic = ({ node }: SourcePath) => {
+                            const typeOnlySpecifiers =
+                                Array.isArray(node.specifiers) &&
+                                node.specifiers.length > 0 &&
+                                node.specifiers.every(
+                                    (specifier) => specifier.importKind === 'type' || specifier.exportKind === 'type',
+                                )
                             if (
                                 typeof node.source?.value === 'string' &&
                                 node.importKind !== 'type' &&
-                                node.exportKind !== 'type'
+                                node.exportKind !== 'type' &&
+                                !typeOnlySpecifiers
                             )
                                 node.source.value = virtualize(node.source.value, origin, !!opts.async)
                         }
@@ -175,6 +185,9 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
         const key = canonical(filename)
         if (failures.has(key)) throw failures.get(key)
         if (results.has(key)) return results.get(key)
+        if (!async && pending.has(key)) {
+            throw new Error(`Cannot synchronously require "${filename}" while it is being imported asynchronously.`)
+        }
         // Jiti inserts its real Module into this public cache before running the code.
         // Synchronous requires and circular imports retain its partial-export behavior.
         const cachedFilename = cacheKeys.get(key) ?? filename
