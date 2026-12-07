@@ -45,7 +45,7 @@ export const createFilesDevframe = ({ write, maxUploadSize, tokenSecret, notifyF
         version,
         packageName: 'nuxt-files-sdk',
         importMetaUrl: import.meta.url,
-        homepage: 'https://github.com/liria24/nuxt-files-sdk',
+        homepage: 'https://github.com/liry24/nuxt-files-sdk',
         description: 'Files SDK storage and integration diagnostics for Nuxt.',
         icon: 'ph:files-duotone',
         clientAssets,

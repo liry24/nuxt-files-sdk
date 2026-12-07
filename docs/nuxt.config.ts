@@ -37,7 +37,7 @@ export default defineNuxtConfig({
 
     runtimeConfig: {
         docs: {
-            repository: 'liria24/nuxt-files-sdk',
+            repository: 'liry24/nuxt-files-sdk',
             branch: 'main',
             contentDir: 'docs/content',
             contentPath: fileURLToPath(new URL('./content', import.meta.url)),

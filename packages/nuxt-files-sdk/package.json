@@ -6,7 +6,7 @@
     "license": "MIT",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/liria24/nuxt-files-sdk.git"
+        "url": "git+https://github.com/liry24/nuxt-files-sdk.git"
     },
     "files": [
         "dist"

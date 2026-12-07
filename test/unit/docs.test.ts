@@ -74,20 +74,20 @@ test('GitHub content revision checks are bounded and validated', async () => {
     }
     await expect(
         fetchContentSha({
-            repository: 'liria24/nuxt-files-sdk',
+            repository: 'liry24/nuxt-files-sdk',
             branch: 'main',
             contentDir: 'docs/content',
             token: 'test-token',
             fetch: fetcher,
         }),
     ).resolves.toBe(sha)
-    expect(requestUrl).toContain('/repos/liria24/nuxt-files-sdk/commits')
+    expect(requestUrl).toContain('/repos/liry24/nuxt-files-sdk/commits')
     expect(requestUrl).toContain('path=docs%2Fcontent')
     expect(authorization).toBe('Bearer test-token')
 
     await expect(
         fetchContentSha({
-            repository: 'liria24/nuxt-files-sdk',
+            repository: 'liry24/nuxt-files-sdk',
             branch: 'main',
             contentDir: 'docs/content',
             fetch: async () => new Response('rate limited', { status: 403 }),

@@ -4,9 +4,9 @@
 
 <p align="center">
   <a href="https://npmx.dev/package/nuxt-files-sdk"><img alt="badge" src="https://shieldcn.dev/npm/nuxt-files-sdk.svg?size=xs&amp;font=geist&amp;split=true" /></a>
-  <a href="https://github.com/liria24/nuxt-files-sdk"><img alt="license" src="https://shieldcn.dev/github/liria24/nuxt-files-sdk/license.svg?size=xs&amp;font=geist&amp;split=true" /></a>
-  <a href="https://github.com/liria24/nuxt-files-sdk/actions"><img alt="CI" src="https://shieldcn.dev/github/liria24/nuxt-files-sdk/ci.svg?size=xs&amp;font=geist&amp;split=true" /></a>
-  <a href="https://github.com/liria24/nuxt-files-sdk/commits"><img alt="last commit" src="https://shieldcn.dev/github/liria24/nuxt-files-sdk/last-commit.svg?size=xs&amp;font=geist&amp;split=true" /></a>
+  <a href="https://github.com/liry24/nuxt-files-sdk"><img alt="license" src="https://shieldcn.dev/github/liry24/nuxt-files-sdk/license.svg?size=xs&amp;font=geist&amp;split=true" /></a>
+  <a href="https://github.com/liry24/nuxt-files-sdk/actions"><img alt="CI" src="https://shieldcn.dev/github/liry24/nuxt-files-sdk/ci.svg?size=xs&amp;font=geist&amp;split=true" /></a>
+  <a href="https://github.com/liry24/nuxt-files-sdk/commits"><img alt="last commit" src="https://shieldcn.dev/github/liry24/nuxt-files-sdk/last-commit.svg?size=xs&amp;font=geist&amp;split=true" /></a>
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ export default defineFilesConfig({
 ```
 
 <p align="center">
-  <a href="https://github.com/liria24/nuxt-files-sdk/graphs/contributors"><img alt="contributors" src="https://shieldcn.dev/contributors/liria24/nuxt-files-sdk.svg?title=false&amp;mode=dark&amp;font=geist" /></a>
+  <a href="https://github.com/liry24/nuxt-files-sdk/graphs/contributors"><img alt="contributors" src="https://shieldcn.dev/contributors/liry24/nuxt-files-sdk.svg?title=false&amp;mode=dark&amp;font=geist" /></a>
 </p>
 
 <p align="center">
