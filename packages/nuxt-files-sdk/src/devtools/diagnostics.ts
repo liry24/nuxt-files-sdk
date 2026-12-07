@@ -52,7 +52,9 @@ export const isFilesDevtoolsDiagnostic = (value: unknown): value is FilesDevtool
         'level' in value &&
         (value.level === 'info' || value.level === 'warning' || value.level === 'error') &&
         'message' in value &&
-        typeof value.message === 'string',
+        typeof value.message === 'string' &&
+        (!('hint' in value) || value.hint === undefined || typeof value.hint === 'string') &&
+        (!('docs' in value) || value.docs === undefined || typeof value.docs === 'string'),
     )
 
 export type FilesDevtoolsFailureKind = 'upload' | 'delete' | 'initialization' | 'gateway'

@@ -31,6 +31,10 @@ export interface FilesDevframeOptions {
 }
 
 const clientAssets = fileURLToPath(new URL('./client', import.meta.url))
+const MAX_REPORTED_DIAGNOSTICS = 200
+const MAX_REPORTED_TEXT = 500
+const clampText = (value: string): string =>
+    value.length > MAX_REPORTED_TEXT ? `${value.slice(0, MAX_REPORTED_TEXT)}…` : value
 const messageTitles = {
     upload: 'Files upload failed',
     delete: 'Files delete failed',
@@ -67,11 +71,12 @@ export const createFilesDevframe = ({ write, maxUploadSize, tokenSecret, notifyF
             context.diagnostics.register(diagnostics)
             const reported = new Set<string>()
             const reportDiagnostic = (diagnostic: FilesDevtoolsDiagnostic, cause?: unknown): void => {
-                const key = `${diagnostic.code}:${diagnostic.message}`
-                if (reported.has(key)) return
+                const message = clampText(diagnostic.message)
+                const key = `${diagnostic.code}:${message}`
+                if (reported.has(key) || reported.size >= MAX_REPORTED_DIAGNOSTICS) return
                 reported.add(key)
                 diagnostics[diagnostic.code]?.(
-                    { message: diagnostic.message, ...(cause === undefined ? {} : { cause }) },
+                    { message, ...(cause === undefined ? {} : { cause }) },
                     { method: diagnostic.level === 'info' ? 'log' : diagnostic.level === 'warning' ? 'warn' : 'error' },
                 )
             }
@@ -101,12 +106,14 @@ export const createFilesDevframe = ({ write, maxUploadSize, tokenSecret, notifyF
                     handler(value: unknown) {
                         if (!isFilesDevtoolsFailure(value)) return
                         if (!write && (value.kind === 'upload' || value.kind === 'delete')) return
+                        const message = clampText(value.message)
+                        const target = value.target ? clampText(value.target) : 'default'
                         const description =
                             value.kind === 'upload'
-                                ? `${value.message}\nMaximum upload size: ${maxUploadSize} bytes.`
-                                : value.message
+                                ? `${message}\nMaximum upload size: ${maxUploadSize} bytes.`
+                                : message
                         void notifyFailure({
-                            id: `nuxt-files-sdk:${value.kind}:${value.target ?? 'default'}`,
+                            id: `nuxt-files-sdk:${value.kind}:${target}`,
                             message: messageTitles[value.kind],
                             level: 'error',
                             description,
