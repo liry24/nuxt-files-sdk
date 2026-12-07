@@ -15,11 +15,11 @@ import type { FilesDevtoolsDiagnosticCode } from '../devtools/diagnostics'
 import type { DependencyDiagnostic } from '../integration/diagnostics'
 import { runtimeDiagnostics } from './diagnostics'
 import { normalizeFilesConfig, type StorageEntry } from './normalize'
-import type { ProviderFactories } from './provider-types'
+import type { ProviderFactoryMap } from './provider-types'
 
 /** Native Files client plus the methods contributed by a storage's plugins. */
 type AdapterFor<A> = A extends ProviderSlug
-    ? ReturnType<ProviderFactories[A]>
+    ? ReturnType<ProviderFactoryMap[A]>
     : A extends (...args: never[]) => Adapter
       ? ReturnType<A>
       : never

@@ -1,3 +1,5 @@
+import type { Adapter, ProviderSlug } from 'files-sdk'
+
 export interface ProviderFactories {
     akamai: typeof import('files-sdk/akamai').akamai
     alibaba: typeof import('files-sdk/alibaba').alibaba
@@ -49,3 +51,7 @@ export interface ProviderFactories {
     webdav: typeof import('files-sdk/webdav').webdav
     yandex: typeof import('files-sdk/yandex').yandex
 }
+
+type AssertExactProviders<T extends Record<ProviderSlug, (...args: never[]) => Adapter>> =
+    Exclude<keyof T, ProviderSlug> extends never ? T : never
+export type ProviderFactoryMap = AssertExactProviders<ProviderFactories>
