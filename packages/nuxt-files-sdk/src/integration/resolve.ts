@@ -112,9 +112,20 @@ export const sdkEntry = (sdk: PackageInfo, subpath: string, conditions = ['node'
     return entry.replaceAll('\\', '/')
 }
 
+const sdkAliasCache = new WeakMap<PackageInfo, Map<string, Record<string, string>>>()
+const sdkTypePathsCache = new WeakMap<PackageInfo, Record<string, string[]>>()
+
 /** Enumerate public subpaths without evaluating providers. Root comes last for prefix alias engines. */
-export const sdkAliases = (sdk: PackageInfo, conditions = ['node', 'import']): Record<string, string> =>
-    Object.fromEntries(
+export const sdkAliases = (sdk: PackageInfo, conditions = ['node', 'import']): Record<string, string> => {
+    const cacheKey = conditions.join('\0')
+    let byCondition = sdkAliasCache.get(sdk)
+    if (!byCondition) {
+        byCondition = new Map()
+        sdkAliasCache.set(sdk, byCondition)
+    }
+    const cached = byCondition.get(cacheKey)
+    if (cached) return { ...cached }
+    const computed = Object.fromEntries(
         Object.keys(sdk.manifest.exports ?? {})
             .toSorted((a, b) => b.length - a.length)
             .map((key) => {
@@ -125,6 +136,9 @@ export const sdkAliases = (sdk: PackageInfo, conditions = ['node', 'import']): R
                 return [`#files-sdk${suffix}`, sdkEntry(sdk, `files-sdk${suffix}`, conditions)]
             }),
     )
+    byCondition.set(cacheKey, computed)
+    return { ...computed }
+}
 
 export const registerSdkAliases = (
     aliases: Record<string, string>,
@@ -132,7 +146,8 @@ export const registerSdkAliases = (
     conditions = ['node', 'import'],
 ): Record<string, string> => {
     const selected = sdkAliases(sdk, conditions)
-    let node: Record<string, string> | undefined
+    const isDefaultNode = conditions.length === 2 && conditions[0] === 'node' && conditions[1] === 'import'
+    let node: Record<string, string> | undefined = isDefaultNode ? selected : undefined
     let browser: Record<string, string> | undefined
     for (const [name, path] of Object.entries(aliases)) {
         if (name !== '#files-sdk' && !name.startsWith('#files-sdk/')) continue
@@ -147,5 +162,12 @@ export const registerSdkAliases = (
     return { ...selected, ...Object.fromEntries(Object.entries(aliases).filter(([name]) => !(name in selected))) }
 }
 
-export const sdkTypePaths = (sdk: PackageInfo): Record<string, string[]> =>
-    Object.fromEntries(Object.entries(sdkAliases(sdk, ['types', 'import'])).map(([name, entry]) => [name, [entry]]))
+export const sdkTypePaths = (sdk: PackageInfo): Record<string, string[]> => {
+    const cached = sdkTypePathsCache.get(sdk)
+    if (cached) return { ...cached }
+    const computed = Object.fromEntries(
+        Object.entries(sdkAliases(sdk, ['types', 'import'])).map(([name, entry]) => [name, [entry]]),
+    )
+    sdkTypePathsCache.set(sdk, computed)
+    return { ...computed }
+}

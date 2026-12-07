@@ -292,10 +292,12 @@ declare global {
                 if (!values.some((entry) => 'path' in entry && entry.path === declarations.dst))
                     values.push({ path: declarations.dst })
             }
+            const typePaths = sdkTypePaths(sdk)
+            const runtimeTypes = [runtimeFile('../runtime.d.ts')]
             for (const config of [tsConfig, nodeTsConfig, sharedTsConfig, serverTsConfig]) {
                 ;(config.include ??= []).push(configPath)
-                Object.assign(((config.compilerOptions ??= {}).paths ??= {}), sdkTypePaths(sdk), {
-                    'nuxt-files-sdk/runtime': [runtimeFile('../runtime.d.ts')],
+                Object.assign(((config.compilerOptions ??= {}).paths ??= {}), typePaths, {
+                    'nuxt-files-sdk/runtime': runtimeTypes,
                 })
             }
         },
