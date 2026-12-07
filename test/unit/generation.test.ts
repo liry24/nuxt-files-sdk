@@ -31,6 +31,12 @@ describe('provider generation', () => {
         expect(gatewayRoutes(named)).toEqual(named.routes)
         expect(() => gatewayRoutes({ ...named, routes: [{ path: '/files' }] })).toThrow('Invalid storage')
         expect(() => gatewayRoutes({ ...single, routes: [{ path: 'files' }] })).toThrow('static absolute path')
+        for (const invalidPath of ['/.', '/..', '/../admin', '/api/./files', '/api/../files']) {
+            expect(() => gatewayRoutes({ ...single, routes: [{ path: invalidPath }] })).toThrow('static absolute path')
+        }
+        expect(gatewayRoutes({ ...single, routes: [{ path: '/api/v1.0/files' }] })).toEqual([
+            { path: '/api/v1.0/files' },
+        ])
         expect(() => gatewayRoutes({ ...single, routes: [{ path: '/files' }, { path: '/files' }] })).toThrow(
             'Duplicate route',
         )
