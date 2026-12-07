@@ -236,17 +236,24 @@ const gatewaySecret = async () => {
   )
   return resolvedSecret
 }
+const events = route.authorize ? new WeakMap() : undefined
 let sharedRouter
-const makeRouter = (event, secret) => createFilesRouter({
+const getRouter = (secret) => (sharedRouter ??= createFilesRouter({
   ...route,
   files: () => getFiles(${options.storage === undefined ? '' : JSON.stringify(options.storage)}),
   secret,
-  authorize: route.authorize && ((context) => route.authorize({ ...context, event })),
-})
+  authorize: route.authorize && ((context) => route.authorize({ ...context, event: events.get(context.req) })),
+}))
 const handle = async event => {${guard}
   const secret = await gatewaySecret()
-  const router = route.authorize ? makeRouter(event, secret) : (sharedRouter ??= makeRouter(event, secret))
-  return router.handle(event.req)
+  const router = getRouter(secret)
+  if (!events) return router.handle(event.req)
+  events.set(event.req, event)
+  try {
+    return await router.handle(event.req)
+  } finally {
+    events.delete(event.req)
+  }
 }
 ${
     nuxt
