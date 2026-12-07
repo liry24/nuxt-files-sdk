@@ -75,16 +75,29 @@
                 width: 20px;
                 height: 20px;
             }
-            h1 {
+            h1,
+            h2 {
                 margin: 0;
-                font-size: 15px;
                 font-weight: 600;
+            }
+            h1 {
+                font-size: 15px;
                 letter-spacing: -0.01em;
             }
-            #summary {
-                margin: 2px 0 0;
+            h2 {
+                font-size: 13px;
+            }
+            #summary,
+            .panel-description,
+            .folder-detail,
+            #browser-status,
+            .empty-state {
                 color: var(--muted);
                 font-size: 12px;
+            }
+            #summary,
+            .panel-description {
+                margin: 2px 0 0;
             }
             .content {
                 display: grid;
@@ -107,16 +120,6 @@
             }
             .panel-title {
                 min-width: 0;
-            }
-            h2 {
-                margin: 0;
-                font-size: 13px;
-                font-weight: 600;
-            }
-            .panel-description {
-                margin: 2px 0 0;
-                color: var(--muted);
-                font-size: 12px;
             }
             .table-scroll {
                 overflow-x: auto;
@@ -256,11 +259,6 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
             }
-            .folder-detail,
-            #browser-status {
-                color: var(--muted);
-                font-size: 12px;
-            }
             #browser-status {
                 margin: 0;
                 padding: 8px 14px;
@@ -269,15 +267,20 @@
             .error-text {
                 color: var(--error) !important;
             }
-            .access-badge {
+            .access-badge,
+            .status {
                 padding: 2px 8px;
                 border-radius: 999px;
-                background: var(--surface-muted);
-                color: var(--muted);
                 font-size: 11px;
                 white-space: nowrap;
             }
-            .access-badge.write {
+            .access-badge,
+            .status.idle {
+                background: var(--surface-muted);
+                color: var(--muted);
+            }
+            .access-badge.write,
+            .status.success {
                 background: var(--accent-soft);
                 color: var(--accent);
             }
@@ -285,9 +288,6 @@
                 display: inline-flex;
                 align-items: center;
                 gap: 6px;
-                padding: 2px 8px;
-                border-radius: 999px;
-                font-size: 11px;
                 font-weight: 500;
             }
             .status::before {
@@ -297,34 +297,23 @@
                 background: currentColor;
                 content: '';
             }
-            .status.success {
-                background: var(--accent-soft);
-                color: var(--accent);
-            }
-            .status.idle {
-                background: var(--surface-muted);
-                color: var(--muted);
-            }
             #diagnostics {
                 padding: 14px;
             }
-            .empty-state {
-                color: var(--muted);
-                font-size: 12px;
-            }
             .warning,
             .error {
+                --tone: var(--warning);
+                --tone-soft: var(--warning-soft);
                 margin: 0 0 8px;
                 padding: 10px 12px;
-                border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+                border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent);
                 border-radius: 8px;
-                background: var(--warning-soft);
-                color: var(--warning);
+                background: var(--tone-soft);
+                color: var(--tone);
             }
             .error {
-                border-color: color-mix(in srgb, var(--error) 30%, transparent);
-                background: var(--error-soft);
-                color: var(--error);
+                --tone: var(--error);
+                --tone-soft: var(--error-soft);
             }
             .warning:last-child,
             .error:last-child {
