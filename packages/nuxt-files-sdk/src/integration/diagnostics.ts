@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { formatDiagnostic } from 'nostics'
@@ -19,6 +20,7 @@ export const diagnoseDependencies = (
     requirements: DependencyRequirement[],
     aliases: Record<string, string> = {},
     shims: readonly string[] = [],
+    searchRoots: readonly string[] = [],
 ): DependencyDiagnostic[] =>
     requirements.map((requirement) => {
         const range = sdk.manifest.peerDependencies?.[packageName(requirement.dependency)]
@@ -33,11 +35,11 @@ export const diagnoseDependencies = (
         ) {
             return { ...base, status: 'unknown' }
         }
-        const resolved = resolvePackage(
-            requirement.dependency,
+        const origins = [
             pathToFileURL(sdkEntry(sdk, requirement.subpath)),
-            requirement.conditions,
-        )
+            ...searchRoots.map((root) => pathToFileURL(resolve(root, 'package.json'))),
+        ]
+        const resolved = resolvePackage(requirement.dependency, origins, requirement.conditions)
         if (resolved.status !== 'resolved') return { ...base, status: resolved.status }
         const version = resolved.package.manifest.version
         if (!version || !range) return { ...base, status: 'unknown' }

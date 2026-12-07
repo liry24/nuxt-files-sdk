@@ -69,3 +69,17 @@ test('resolves the owned SDK and respects public export conditions without loggi
     // Adding a dependency must not retain the previous missing result.
     expect(resolvePackage('new-files-peer', from).status).toBe('resolved')
 })
+
+test('resolves optional peers installed in an isolated app root when not visible from the SDK store path', async () => {
+    const store = await mkdtemp(resolve(tmpdir(), 'files-pnpm-store-'))
+    const app = await mkdtemp(resolve(tmpdir(), 'files-pnpm-app-'))
+    directories.push(store, app)
+    const sdkEntryUrl = pathToFileURL(resolve(store, 'package.json'))
+    const appManifestUrl = pathToFileURL(resolve(app, 'package.json'))
+    await makePackage(app, '@aws-sdk/client-s3', '3.1080.0', { '.': './index.js' })
+    expect(resolvePackage('@aws-sdk/client-s3', sdkEntryUrl).status).toBe('missing')
+    expect(resolvePackage('@aws-sdk/client-s3', [sdkEntryUrl, appManifestUrl])).toMatchObject({
+        status: 'resolved',
+        package: { manifest: { name: '@aws-sdk/client-s3', version: '3.1080.0' } },
+    })
+})
