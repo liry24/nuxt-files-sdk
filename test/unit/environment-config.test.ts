@@ -330,3 +330,46 @@ test('does not merge the $env container itself when environment name is "env"', 
     )
     expect(config).toEqual({ storage: { adapter: 'memory' } })
 })
+
+test('validates environment storage strictly, recognizes custom $<name> branches, and distinguishes CJS default property', async () => {
+    let unconfiguredCalls = 0
+    const directory = await mkdtemp(resolve(tmpdir(), 'files-load-'))
+    directories.push(directory)
+
+    const invalidBranchPath = resolve(directory, 'invalid-branch.mjs')
+    await writeFile(invalidBranchPath, 'export default { $test: { storage: false } }')
+    await expect(
+        loadFilesConfig({
+            configPath: invalidBranchPath,
+            environments: ['production'],
+            onUnconfigured: () => {
+                unconfiguredCalls++
+            },
+        }),
+    ).resolves.toBeUndefined()
+    expect(unconfiguredCalls).toBe(1)
+
+    const customBranchPath = resolve(directory, 'custom-branch.mjs')
+    await writeFile(customBranchPath, "export default { $staging: { storage: { adapter: 'memory' } } }")
+    await expect(
+        loadFilesConfig({
+            configPath: customBranchPath,
+            environments: ['production'],
+            onUnconfigured: () => {
+                unconfiguredCalls++
+            },
+        }),
+    ).resolves.toBeUndefined()
+    expect(unconfiguredCalls).toBe(1)
+
+    const cjsDefaultKeyPath = resolve(directory, 'cjs-default.cjs')
+    await writeFile(cjsDefaultKeyPath, "module.exports = { default: 'blob', storage: { blob: { adapter: 'memory' } } }")
+    const cjsLoaded = await loadFilesConfig({ configPath: cjsDefaultKeyPath, environments: ['production'] })
+    expect(cjsLoaded?.storage).toEqual({ blob: { adapter: 'memory' } })
+
+    const namedOnlyEsmPath = resolve(directory, 'named-only.mjs')
+    await writeFile(namedOnlyEsmPath, "export const storage = { adapter: 'memory' }")
+    await expect(loadFilesConfig({ configPath: namedOnlyEsmPath, environments: ['production'] })).rejects.toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
+    )
+})
