@@ -47,7 +47,12 @@ export const pruneFilesConfigSource = (source: string, configPath: string, envir
     const active = new Set(environments)
     for (const property of root.properties) {
         const key = keyOf(property)
-        if (!key?.startsWith('$')) continue
+        if (key === undefined) {
+            throw diagnostics.NUXT_FILES_CONFIG_SOURCE({
+                reason: 'Root Files config properties must use static keys.',
+            })
+        }
+        if (!key.startsWith('$')) continue
         if (key === '$env' && property.type === 'Property') {
             const env = unwrap(property.value)
             if (env.type !== 'ObjectExpression')

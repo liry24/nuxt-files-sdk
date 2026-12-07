@@ -205,3 +205,22 @@ test('rejects spread and dynamic keys inside $env while resolving static templat
         expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
     )
 })
+
+test('rejects root spread and dynamic keys during pruning while pruning static template keys', () => {
+    const withStaticTemplate =
+        "export default { storage: { adapter: 'memory' }, [`$development`]: { storage: { config: { root: 'DEV_SECRET' } } } }"
+    const selected = pruneFilesConfigSource(withStaticTemplate, 'files.config.ts', ['production'])
+    expect(selected).not.toContain('DEV_SECRET')
+
+    const withRootSpread =
+        "const devOnly = { $development: { storage: { config: { root: 'DEV_SECRET' } } } }\nexport default { storage: { adapter: 'memory' }, ...devOnly }"
+    expect(() => pruneFilesConfigSource(withRootSpread, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+
+    const withDynamicRootKey =
+        "const key = '$development'\nexport default { storage: { adapter: 'memory' }, [key]: { storage: { config: { root: 'DEV_SECRET' } } } }"
+    expect(() => pruneFilesConfigSource(withDynamicRootKey, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
