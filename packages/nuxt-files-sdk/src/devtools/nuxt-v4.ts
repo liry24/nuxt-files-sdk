@@ -28,26 +28,26 @@ export const setupNuxtV4Devtools = (
 
         const broadcast = (method: 'refresh' | 'copy-diagnostics') =>
             context.scope('nuxt-files-sdk').rpc.broadcast({ method, args: [], optional: true, event: true })
-        context.commands.register({
-            id: 'nuxt-files-sdk:open',
-            title: 'Files: Open',
-            icon: 'ph:files-duotone',
-            category: 'tools',
-            handler: () => context.docks.activate('nuxt-files-sdk'),
-        })
-        context.commands.register({
-            id: 'nuxt-files-sdk:refresh',
-            title: 'Files: Refresh',
-            icon: 'ph:arrow-clockwise-duotone',
-            category: 'tools',
-            handler: () => broadcast('refresh'),
-        })
-        context.commands.register({
-            id: 'nuxt-files-sdk:copy-diagnostics',
-            title: 'Files: Copy Diagnostics',
-            icon: 'ph:copy-duotone',
-            category: 'tools',
-            handler: () => broadcast('copy-diagnostics'),
-        })
+        const commands = [
+            {
+                id: 'nuxt-files-sdk:open',
+                title: 'Files: Open',
+                icon: 'ph:files-duotone',
+                handler: () => context.docks.activate('nuxt-files-sdk'),
+            },
+            {
+                id: 'nuxt-files-sdk:refresh',
+                title: 'Files: Refresh',
+                icon: 'ph:arrow-clockwise-duotone',
+                handler: () => broadcast('refresh'),
+            },
+            {
+                id: 'nuxt-files-sdk:copy-diagnostics',
+                title: 'Files: Copy Diagnostics',
+                icon: 'ph:copy-duotone',
+                handler: () => broadcast('copy-diagnostics'),
+            },
+        ]
+        for (const command of commands) context.commands.register({ ...command, category: 'tools' })
     })
 }

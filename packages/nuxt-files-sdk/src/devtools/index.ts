@@ -72,9 +72,11 @@ export const setupFilesDevtools = async (
             tokenSecret: secrets.token,
         })
     } else {
-        const { setupNuxtV3Devtools } = await import('./nuxt-v3')
-        const { default: uiHandler } = await import('./nuxt-v3-handler')
-        const { default: tokenHandler } = await import('./token')
+        const {
+            nuxtV3TokenHandler: tokenHandler,
+            nuxtV3UiHandler: uiHandler,
+            setupNuxtV3Devtools,
+        } = await import('./nuxt-v3')
         addDevServerHandler({
             route: FILES_TOKEN_PATH,
             handler: (event) =>

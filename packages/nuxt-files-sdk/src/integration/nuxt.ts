@@ -14,7 +14,6 @@ import { formatDiagnostic } from 'nostics'
 import { parseSync } from 'oxc-parser'
 
 import { diagnostics as codes } from '../diagnostics'
-import { requireFilesGateway } from './capabilities'
 import { dependencyIssues, diagnoseDependencies, type DependencyDiagnostic } from './diagnostics'
 import { storageTypes, usesAwsSdk, wireNuxtNitroAwsOptions, wireNuxtNitroOptions } from './nitro'
 import { stopNitroDevReloadOnClose } from './nitro-dev-close'
@@ -23,7 +22,7 @@ import {
     gatewaySource,
     normalizePath,
     prepareFilesIntegration,
-    registryOptionsSource,
+    configureRegistrySource,
     resolvedSource,
     runtimeFile,
 } from './shared'
@@ -135,7 +134,7 @@ export const setupNuxtFilesIntegration = async (
     })
     if (!integration) return { active: false, nitro: major !== 0 }
     const { prepared, inputHashes, requirements, previous } = integration
-    requireFilesGateway(prepared.routes.length, major !== 0)
+    if (prepared.routes.length > 0 && major === 0) throw codes.NUXT_FILES_GATEWAY_UNAVAILABLE()
 
     // This observes native development shutdown; Registry initialization stays in generated runtime imports.
     if (nuxt.options.dev && major === 2) nuxt.hook('nitro:init', stopNitroDevReloadOnClose)
@@ -188,21 +187,17 @@ export const setupNuxtFilesIntegration = async (
             : major === 3
               ? "import { useNitroHooks } from 'nitro/app'"
               : ''
-    const registry = template(
-        `nuxt-files-sdk/registry${mode}.mjs`,
-        () => `import config from ${JSON.stringify(resolved)}
-${prepared.providers.imports}
-import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
-${hooksImport}
-
-export const registry = configureFiles(config, ${registryOptionsSource({
+    const registry = template(`nuxt-files-sdk/registry${mode}.mjs`, () =>
+        configureRegistrySource({
+            resolved,
             providers: prepared.providers,
             environment: prepared.environment,
             dependencies: nuxt.options.dev ? latestDiagnostics : undefined,
+            hooksImport,
             callHook:
                 major === 2 ? 'useNitroApp().hooks.callHook' : major === 3 ? 'useNitroHooks().callHook' : undefined,
-        })})
-`,
+            exportPrefix: 'export const registry = ',
+        }),
     )
     // Explicit imports and server auto-imports share the registry's import graph. Reference the
     // registry binding: Nitro treats generated modules as side-effect free, so a bare import can be dropped.
