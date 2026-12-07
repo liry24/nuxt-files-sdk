@@ -199,6 +199,31 @@ export const transferFiles = (source, destination, options) => transfer(files(so
     )
     nuxt.options.alias['nuxt-files-sdk/runtime'] = runtime
     nuxt.options.alias['#nuxt-files-sdk/registry'] = registry
+    nuxt.hook('vite:extendConfig', (config, { isClient }) => {
+        if (!isClient) return
+        const blocked = new Set(['nuxt-files-sdk/runtime', '#nuxt-files-sdk/registry', runtime, registry, selected])
+        config.plugins?.push({
+            name: 'nuxt-files-sdk-block-server-runtime-in-client',
+            enforce: 'pre',
+            applyToEnvironment: (environment: { name: string }) => environment.name === 'client',
+            resolveId(
+                this: { environment?: { name?: string } },
+                source: string,
+                _importer?: string,
+                resolveOptions?: { ssr?: boolean | undefined },
+            ) {
+                if (resolveOptions?.ssr || (this.environment?.name && this.environment.name !== 'client')) {
+                    return null
+                }
+                if (blocked.has(normalizePath(source))) {
+                    throw new Error(
+                        `[nuxt-files-sdk] "${source}" is server-only and cannot be imported in client bundles.`,
+                    )
+                }
+                return null
+            },
+        })
+    })
     nuxt.hook('nitro:config', (config) =>
         wireNuxtNitroOptions(config, {
             sdk,
