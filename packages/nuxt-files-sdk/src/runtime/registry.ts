@@ -160,16 +160,28 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
 
     /** Return secret-free storage metadata and initialization state for development diagnostics. */
     inspect() {
-        return {
-            storages: [...this.#entries.values()].map(({ name, storage, files, pluginNames }) => ({
+        const storages: Array<{
+            name?: string
+            adapter: string
+            plugins: string[]
+            initialized: boolean
+            capabilities?: ReturnType<typeof filesDevtoolsCapabilities>
+        }> = []
+        const diagnostics: RegistryDiagnostic[] = []
+        for (const { name, storage, files, pluginNames, diagnostic } of this.#entries.values()) {
+            storages.push({
                 ...(name === undefined ? {} : { name }),
                 adapter: typeof storage.adapter === 'string' ? storage.adapter : 'custom',
                 plugins:
                     pluginNames ?? (Array.isArray(storage.plugins) ? storage.plugins.map((plugin) => plugin.name) : []),
                 initialized: !!files,
                 ...(files ? { capabilities: filesDevtoolsCapabilities(files.capabilities) } : {}),
-            })),
-            diagnostics: [...this.#entries.values()].flatMap(({ diagnostic }) => (diagnostic ? [diagnostic] : [])),
+            })
+            if (diagnostic) diagnostics.push(diagnostic)
+        }
+        return {
+            storages,
+            diagnostics,
             dependencies: this.#dependencies,
         }
     }
@@ -282,61 +294,67 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
 
 const processEnv = (): NodeJS.ProcessEnv | undefined => (typeof process === 'undefined' ? undefined : process.env)
 
+const S3_CREDENTIAL_ENV_KEYS = [
+    'AWS_ACCESS_KEY_ID',
+    'AWS_SECRET_ACCESS_KEY',
+    'AWS_PROFILE',
+    'AWS_WEB_IDENTITY_TOKEN_FILE',
+    'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
+    'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+] as const
+
+const BUN_S3_ENV_MAPPINGS = [
+    ['accessKeyId', 'AWS_ACCESS_KEY_ID', 'S3_ACCESS_KEY_ID'],
+    ['secretAccessKey', 'AWS_SECRET_ACCESS_KEY', 'S3_SECRET_ACCESS_KEY'],
+    ['sessionToken', 'AWS_SESSION_TOKEN', 'S3_SESSION_TOKEN'],
+    ['region', 'AWS_REGION', 'S3_REGION'],
+    ['bucket', 'AWS_BUCKET', 'S3_BUCKET'],
+] as const
+
+const hasDefinedProperty = (value: unknown, key: string): boolean =>
+    value !== null && typeof value === 'object' && Reflect.get(value, key) !== undefined
+
 /** Capture options the AWS SDK otherwise resolves after temporary NUXT_ aliases are removed. */
 const withS3NuxtOptions = (input: unknown): unknown => {
     const env = processEnv()
     if (!env || Array.isArray(input) || (input !== undefined && (!input || typeof input !== 'object'))) return input
-    const base: Record<string, unknown> = input ? { ...input } : {}
-    let changed = false
+    let base: Record<string, unknown> | undefined
     const endpoint =
         env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL ?? env.NUXT_AWS_ENDPOINT_URL_S3 ?? env.NUXT_AWS_ENDPOINT_URL
-    if (base.endpoint === undefined && endpoint !== undefined) {
+    if (!hasDefinedProperty(input, 'endpoint') && endpoint !== undefined) {
+        base = input ? { ...input } : {}
         base.endpoint = endpoint
-        changed = true
     }
-    if (
-        base.credentials === undefined &&
-        ![
-            'AWS_ACCESS_KEY_ID',
-            'AWS_SECRET_ACCESS_KEY',
-            'AWS_PROFILE',
-            'AWS_WEB_IDENTITY_TOKEN_FILE',
-            'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
-            'AWS_CONTAINER_CREDENTIALS_FULL_URI',
-        ].some((key) => env[key] !== undefined)
-    ) {
+    if (!hasDefinedProperty(input, 'credentials') && !S3_CREDENTIAL_ENV_KEYS.some((key) => env[key] !== undefined)) {
         const accessKeyId = env.NUXT_AWS_ACCESS_KEY_ID
         const secretAccessKey = env.NUXT_AWS_SECRET_ACCESS_KEY
         if (accessKeyId && secretAccessKey) {
             const sessionToken = env.AWS_SESSION_TOKEN ?? env.NUXT_AWS_SESSION_TOKEN
+            base ??= input ? { ...input } : {}
             base.credentials = {
                 accessKeyId,
                 secretAccessKey,
                 ...(sessionToken && { sessionToken }),
             }
-            changed = true
         }
     }
-    return changed ? base : input
+    return base ?? input
 }
 
 /** Bun resolves these environment keys in its own client; pass NUXT_ aliases as explicit options. */
 const withBunS3NuxtOptions = (input: unknown): unknown => {
     const env = processEnv()
     if (!env || Array.isArray(input) || (input && (typeof input !== 'object' || 'client' in input))) return input
-    const options: Record<string, unknown> = { ...(typeof input === 'object' && input ? input : {}) }
-    for (const [field, key, alias] of [
-        ['accessKeyId', 'AWS_ACCESS_KEY_ID', 'S3_ACCESS_KEY_ID'],
-        ['secretAccessKey', 'AWS_SECRET_ACCESS_KEY', 'S3_SECRET_ACCESS_KEY'],
-        ['sessionToken', 'AWS_SESSION_TOKEN', 'S3_SESSION_TOKEN'],
-        ['region', 'AWS_REGION', 'S3_REGION'],
-        ['bucket', 'AWS_BUCKET', 'S3_BUCKET'],
-    ] as const) {
-        if (options[field] !== undefined || env[key] !== undefined || env[alias] !== undefined) continue
+    let options: Record<string, unknown> | undefined
+    for (const [field, key, alias] of BUN_S3_ENV_MAPPINGS) {
+        if (hasDefinedProperty(input, field) || env[key] !== undefined || env[alias] !== undefined) continue
         const value = env[`NUXT_${key}`] ?? env[`NUXT_${alias}`]
-        if (value !== undefined) options[field] = value
+        if (value !== undefined) {
+            options ??= typeof input === 'object' && input ? { ...input } : {}
+            options[field] = value
+        }
     }
-    return options
+    return options ?? input
 }
 
 /** Bridge only NUXT_ aliases declared by the configured native provider during synchronous construction. */
