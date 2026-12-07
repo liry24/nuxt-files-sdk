@@ -37,7 +37,7 @@ export default defineNuxtModule<ModuleOptions>({
             nuxt.runWithContext(async () => {
                 const { setupNuxtFilesIntegration } = await import('./integration/nuxt')
                 const configPath = resolve(nuxt.options.rootDir, options.config)
-                const { active, nitro } = await setupNuxtFilesIntegration(nuxt, { configPath })
+                const { active, nitro, inputHashes } = await setupNuxtFilesIntegration(nuxt, { configPath })
                 addServerImports([
                     {
                         name: 'defineFilesConfig',
@@ -67,6 +67,7 @@ export default defineNuxtModule<ModuleOptions>({
                     }
                     // Native DevTools has been installed by the end of the module phase.
                     const version = await getNuxtModuleVersion('@nuxt/devtools', nuxt)
+                    if (!version) return
                     const { setupFilesDevtools } = await import('./devtools')
                     const environmentKey = `NUXT_FILES_DEVTOOLS_${randomBytes(16).toString('hex').toUpperCase()}`
                     const previous = process.env[environmentKey]
@@ -81,9 +82,10 @@ export default defineNuxtModule<ModuleOptions>({
                     try {
                         await setupFilesDevtools(
                             nuxt,
-                            version || '3',
+                            version,
                             filesDevtoolsWriteEnabled(options.devtools),
                             secrets,
+                            inputHashes,
                         )
                     } catch (error) {
                         restore()
