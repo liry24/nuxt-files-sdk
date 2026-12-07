@@ -350,3 +350,25 @@ test('shares process-local registry state through a global Symbol.for slot acros
         else Reflect.set(globalThis, slot, previous)
     }
 })
+
+test('getFiles surfaces NUXT_FILES_INVALID_CONFIG after failed initial configureFiles and preserves an active registry on failed reconfigure', () => {
+    const slot = Symbol.for('nuxt-files-sdk.registry-state')
+    const previous: unknown = Reflect.get(globalThis, slot)
+    try {
+        Reflect.deleteProperty(globalThis, slot)
+        expect(() => configureFiles({ storage: {} } as never, { factories: { memory } })).toThrow(
+            expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
+        )
+        expect(() => getFiles()).toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
+
+        configureFiles({ storage: { adapter: 'memory' } }, { factories: { memory } })
+        const active = getFiles()
+        expect(() => configureFiles({ storage: {} } as never, { factories: { memory } })).toThrow(
+            expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
+        )
+        expect(getFiles()).toBe(active)
+    } finally {
+        if (previous === undefined) Reflect.deleteProperty(globalThis, slot)
+        else Reflect.set(globalThis, slot, previous)
+    }
+})
