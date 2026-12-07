@@ -6,6 +6,7 @@ import { afterAll, expect, test } from 'vite-plus/test'
 
 import { loadFilesConfig } from '../../packages/nuxt-files-sdk/src/config/load'
 import { mergeFilesConfig } from '../../packages/nuxt-files-sdk/src/config/merge'
+import { prepareFilesConfig } from '../../packages/nuxt-files-sdk/src/config/prepare'
 import { pruneFilesConfigSource } from '../../packages/nuxt-files-sdk/src/config/prune'
 import { normalizeFilesConfig } from '../../packages/nuxt-files-sdk/src/runtime/normalize'
 
@@ -372,4 +373,28 @@ test('validates environment storage strictly, recognizes custom $<name> branches
     await expect(loadFilesConfig({ configPath: namedOnlyEsmPath, environments: ['production'] })).rejects.toThrow(
         expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
     )
+})
+
+test('prepareFilesConfig honors provided source without reading from disk', async () => {
+    const directory = await mkdtemp(resolve(tmpdir(), 'files-prepare-source-'))
+    directories.push(directory)
+    const missingPath = resolve(directory, 'virtual.files.config.ts')
+    const prepared = await prepareFilesConfig({
+        configPath: missingPath,
+        environments: ['production'],
+        source: "export default { storage: { adapter: 'memory', prefix: 'inline' } }",
+    })
+    expect(prepared?.adapters).toEqual(['memory'])
+    expect(prepared?.source).toContain("prefix: 'inline'")
+})
+
+test('pruneFilesConfigSource rewrites active dynamic relative imports without clobbering pruned branches', () => {
+    const source = `export default {
+    storage: { adapter: 'memory' },
+    routes: [{ path: '/api/files', authorize: async () => (await import('./auth')).check() }],
+    $development: { routes: [{ path: '/dev', authorize: async () => (await import('./dev-auth')).check() }] },
+}`
+    const selected = pruneFilesConfigSource(source, 'E:/project/files.config.ts', ['production'])
+    expect(selected).toContain('E:/project/auth')
+    expect(selected).not.toContain('dev-auth')
 })
