@@ -31,6 +31,7 @@ import { withFilesTask } from './terminal'
 
 /** Supply the module's configuration helper without evaluating any runtime resolver. */
 const injectConfigImports = async (source: string, filename?: string): Promise<{ code: string }> => {
+    if (!source.includes('defineFilesConfig')) return { code: source }
     const body = parseSync(filename ?? 'files.config.ts', source, { lang: 'ts' }).program.body
     const declaresHelper = (node: (typeof body)[number]): boolean =>
         node.type === 'ImportDeclaration'
@@ -158,11 +159,12 @@ export const setupNuxtFilesIntegration = async (
         typeof nitroOptions.preset === 'string'
             ? nitroOptions.preset
             : undefined
-    let latestDiagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
+    const initialRequirements = requirements(preset)
+    let latestDiagnostics = diagnoseDependencies(sdk, initialRequirements, preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
     // Report its requirements only after that resolution and compatibility alias registration.
     if (!major) await report(latestDiagnostics, previous)
-    else if (requirements(preset).length) {
+    else if (initialRequirements.length) {
         nuxt.hook('nitro:init', async (value) => {
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const native = value as { options: { preset: string; alias: Record<string, string> } }

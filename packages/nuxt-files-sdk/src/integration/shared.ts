@@ -141,6 +141,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const adapterDependencies = new Map(
         prepared.adapters.map((adapter) => [adapter, subpathDependencies(sdk, `files-sdk/${adapter}`)]),
     )
+    const sdkImportDependencies = graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath))
     /** Requirements of the selected storages and SDK imports for a deployment preset. */
     const requirements = (preset?: string): DependencyRequirement[] => [
         ...[...prepared.entries.values()].flatMap((entry) =>
@@ -150,7 +151,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
                 typeof entry.storage.adapter === 'string' ? adapterDependencies.get(entry.storage.adapter)! : [],
             ),
         ),
-        ...graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath)),
+        ...sdkImportDependencies,
     ]
     // An installed or replaced dependency re-runs preparation and its diagnostics.
     watcher?.add(
