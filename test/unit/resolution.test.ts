@@ -101,3 +101,18 @@ test('matches default export conditions, iterates fallback arrays, and resolves 
     await writeFile(resolve(noExports, 'client.mjs'), '')
     expect(resolvePackage('mjs-no-exports/client', from).status).toBe('resolved')
 })
+
+test('skips malformed package.json manifests and continues searching outer node_modules', async () => {
+    const outer = await mkdtemp(resolve(tmpdir(), 'files-malformed-outer-'))
+    directories.push(outer)
+    const inner = resolve(outer, 'packages/app')
+    const brokenDir = resolve(inner, 'node_modules/broken-peer')
+    await mkdir(brokenDir, { recursive: true })
+    await writeFile(resolve(brokenDir, 'package.json'), '{ invalid json')
+    await makePackage(outer, 'broken-peer', '2.0.0', { '.': './index.js' })
+    const result = resolvePackage('broken-peer', pathToFileURL(resolve(inner, 'package.json')))
+    expect(result).toMatchObject({
+        status: 'resolved',
+        package: { manifest: { name: 'broken-peer', version: '2.0.0' } },
+    })
+})

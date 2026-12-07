@@ -43,7 +43,12 @@ export const packageInfo = (specifier: string, from: URL | readonly URL[]): Pack
             visited.add(directory)
             const path = join(directory, name, 'package.json')
             if (!existsSync(path)) continue
-            const manifest: PackageManifest = JSON.parse(readFileSync(path, 'utf8'))
+            let manifest: PackageManifest
+            try {
+                manifest = JSON.parse(readFileSync(path, 'utf8'))
+            } catch {
+                continue
+            }
             if (manifest.name !== name) continue
             const manifestPath = realpathSync(path)
             return { manifest, manifestPath, root: dirname(manifestPath) }
