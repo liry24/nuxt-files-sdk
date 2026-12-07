@@ -10,8 +10,8 @@ import {
     verifyFilesDevtoolsToken,
 } from '../../packages/nuxt-files-sdk/src/devtools/auth'
 import { createFilesDevtoolsHandler } from '../../packages/nuxt-files-sdk/src/devtools/files'
+import { nuxtV3TokenHandler as tokenHandler } from '../../packages/nuxt-files-sdk/src/devtools/nuxt-v3'
 import snapshot from '../../packages/nuxt-files-sdk/src/devtools/snapshot'
-import tokenHandler from '../../packages/nuxt-files-sdk/src/devtools/token'
 import { configureFiles, inspectFiles } from '../../packages/nuxt-files-sdk/src/runtime/internal'
 
 describe('Files DevTools HTTP authentication', () => {

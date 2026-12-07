@@ -1,4 +1,5 @@
 import { errorDocs } from '../runtime/diagnostics'
+import { isObject } from '../runtime/normalize'
 
 export interface FilesDevtoolsDiagnostic {
     code: FilesDevtoolsDiagnosticCode
@@ -42,20 +43,18 @@ export const createFilesDevtoolsDiagnostic = (
     message?: string,
 ): FilesDevtoolsDiagnostic => ({ code, ...FILES_DEVTOOLS_DIAGNOSTICS[code], ...(message ? { message } : {}) })
 
+const DIAGNOSTIC_LEVELS = new Set<unknown>(['info', 'warning', 'error'])
+const FAILURE_KINDS = new Set<unknown>(['upload', 'delete', 'initialization', 'gateway'])
+const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === 'string'
+
 export const isFilesDevtoolsDiagnostic = (value: unknown): value is FilesDevtoolsDiagnostic =>
-    Boolean(
-        value &&
-        typeof value === 'object' &&
-        'code' in value &&
-        typeof value.code === 'string' &&
-        Object.hasOwn(FILES_DEVTOOLS_DIAGNOSTICS, value.code) &&
-        'level' in value &&
-        (value.level === 'info' || value.level === 'warning' || value.level === 'error') &&
-        'message' in value &&
-        typeof value.message === 'string' &&
-        (!('hint' in value) || value.hint === undefined || typeof value.hint === 'string') &&
-        (!('docs' in value) || value.docs === undefined || typeof value.docs === 'string'),
-    )
+    isObject(value) &&
+    typeof value.code === 'string' &&
+    Object.hasOwn(FILES_DEVTOOLS_DIAGNOSTICS, value.code) &&
+    DIAGNOSTIC_LEVELS.has(value.level) &&
+    typeof value.message === 'string' &&
+    isOptionalString(value.hint) &&
+    isOptionalString(value.docs)
 
 export type FilesDevtoolsFailureKind = 'upload' | 'delete' | 'initialization' | 'gateway'
 
@@ -66,15 +65,7 @@ export interface FilesDevtoolsFailure {
 }
 
 export const isFilesDevtoolsFailure = (value: unknown): value is FilesDevtoolsFailure =>
-    Boolean(
-        value &&
-        typeof value === 'object' &&
-        'kind' in value &&
-        (value.kind === 'upload' ||
-            value.kind === 'delete' ||
-            value.kind === 'initialization' ||
-            value.kind === 'gateway') &&
-        'message' in value &&
-        typeof value.message === 'string' &&
-        (!('target' in value) || value.target === undefined || typeof value.target === 'string'),
-    )
+    isObject(value) &&
+    FAILURE_KINDS.has(value.kind) &&
+    typeof value.message === 'string' &&
+    isOptionalString(value.target)

@@ -14,7 +14,6 @@ import { formatDiagnostic } from 'nostics'
 import { parseSync } from 'oxc-parser'
 
 import { diagnostics as codes } from '../diagnostics'
-import { requireFilesGateway } from './capabilities'
 import { dependencyIssues, diagnoseDependencies, type DependencyDiagnostic } from './diagnostics'
 import { storageTypes, usesAwsSdk, wireNuxtNitroAwsOptions, wireNuxtNitroOptions } from './nitro'
 import { stopNitroDevReloadOnClose } from './nitro-dev-close'
@@ -135,7 +134,7 @@ export const setupNuxtFilesIntegration = async (
     })
     if (!integration) return { active: false, nitro: major !== 0 }
     const { prepared, inputHashes, requirements, previous } = integration
-    requireFilesGateway(prepared.routes.length, major !== 0)
+    if (prepared.routes.length > 0 && major === 0) throw codes.NUXT_FILES_GATEWAY_UNAVAILABLE()
 
     // This observes native development shutdown; Registry initialization stays in generated runtime imports.
     if (nuxt.options.dev && major === 2) nuxt.hook('nitro:init', stopNitroDevReloadOnClose)
