@@ -1,3 +1,5 @@
+import { dirname, resolve } from 'node:path'
+
 import {
     addServerHandler,
     addTemplate,
@@ -71,8 +73,15 @@ export const setupNuxtFilesIntegration = async (
     nuxt.options.alias = registerSdkAliases(nuxt.options.alias, sdk, ['browser', 'import'])
     // Nitro gives its server-only aliases precedence over general Nuxt aliases.
     const preparationAliases = () => {
-        const native = nuxt.options.nitro
-        const aliases = 'alias' in native && native.alias && typeof native.alias === 'object' ? native.alias : {}
+        const native: unknown = nuxt.options.nitro
+        const aliases =
+            native &&
+            typeof native === 'object' &&
+            'alias' in native &&
+            native.alias &&
+            typeof native.alias === 'object'
+                ? native.alias
+                : {}
         return registerSdkAliases(
             {
                 ...nuxt.options.alias,
@@ -100,7 +109,7 @@ export const setupNuxtFilesIntegration = async (
               : undefined
         logger.warn(formatDiagnostic(codes.NUXT_FILES_DEPENDENCIES({ details: issues.message, command: fix })))
     }
-    const environments = nuxt.options.nitro.static
+    const environments = nuxt.options.nitro?.static
         ? ['production', 'prerender']
         : [nuxt.options.envName || (nuxt.options.dev ? 'development' : 'production')]
     const integration = await prepareFilesIntegration({
@@ -138,9 +147,13 @@ export const setupNuxtFilesIntegration = async (
             })
         })
     }
+    const nitroOptions: unknown = nuxt.options.nitro
     const preset =
-        'preset' in nuxt.options.nitro && typeof nuxt.options.nitro.preset === 'string'
-            ? nuxt.options.nitro.preset
+        nitroOptions &&
+        typeof nitroOptions === 'object' &&
+        'preset' in nitroOptions &&
+        typeof nitroOptions.preset === 'string'
+            ? nitroOptions.preset
             : undefined
     let latestDiagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
@@ -242,7 +255,11 @@ export const transferFiles = (source, destination, options) => transfer(files(so
         {
             filename: 'nuxt-files-sdk/storage-registry.d.ts',
             getContents: () =>
-                storageTypes(configPath, major) +
+                storageTypes(
+                    configPath,
+                    major,
+                    dirname(resolve(nuxt.options.buildDir, 'nuxt-files-sdk/storage-registry.d.ts')),
+                ) +
                 `
 declare global {
   /** Return the project's Files client, including its configured plugin extensions. */
