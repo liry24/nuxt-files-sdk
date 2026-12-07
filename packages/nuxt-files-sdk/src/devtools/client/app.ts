@@ -21,6 +21,27 @@ interface AccessToken {
     expiresAt: number
 }
 
+type ElementProps<K extends keyof HTMLElementTagNameMap> = Partial<Omit<HTMLElementTagNameMap[K], 'dataset'>> & {
+    dataset?: Record<string, string>
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    props?: ElementProps<K>,
+    ...children: (Node | string | false | null | undefined)[]
+): HTMLElementTagNameMap[K] => {
+    const node = document.createElement(tag)
+    if (props) {
+        const { dataset, ...rest } = props
+        Object.assign(node, rest)
+        if (dataset) Object.assign(node.dataset, dataset)
+    }
+    for (const child of children) {
+        if (child !== false && child !== null && child !== undefined) node.append(child)
+    }
+    return node
+}
+
 const element = <T extends Element>(selector: string, kind: new () => T): T => {
     const match = document.querySelector(selector)
     if (!(match instanceof kind)) throw new Error(`Missing DevTools element: ${selector}`)
@@ -36,6 +57,12 @@ const accessBadge = element('#access-badge', HTMLElement)
 const refreshButton = element('#refresh', HTMLButtonElement)
 const uploadInput = element('#upload', HTMLInputElement)
 const uploadButton = element('.upload-button', HTMLElement)
+const previousButton = element('#previous-page', HTMLButtonElement)
+const nextButton = element('#next-page', HTMLButtonElement)
+const dependenciesEl = element('#dependencies', HTMLElement)
+const storagesEl = element('#storages', HTMLTableSectionElement)
+const diagnosticsEl = element('#diagnostics', HTMLElement)
+const isNuxtV3 = new URL(window.location.href).searchParams.get('host') === 'nuxt-v3'
 
 let snapshot: Snapshot
 let access: Access
@@ -46,8 +73,6 @@ let devframe: Awaited<ReturnType<typeof connectDevframe>> | undefined
 let bridgeReady: Promise<void>
 let accessToken: AccessToken | undefined
 let accessTokenRequest: Promise<AccessToken> | undefined
-const previousButton = element('#previous-page', HTMLButtonElement)
-const nextButton = element('#next-page', HTMLButtonElement)
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object'
 const isSnapshot = (value: unknown): value is Snapshot =>
@@ -79,8 +104,11 @@ const isAccess = (value: unknown): value is Access =>
     isRecord(value) && typeof value.write === 'boolean' && typeof value.maxUploadSize === 'number'
 const isAccessToken = (value: unknown): value is AccessToken =>
     isRecord(value) && typeof value.token === 'string' && typeof value.expiresAt === 'number'
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
 const requestAccessToken = async (): Promise<AccessToken> => {
-    if (new URL(window.location.href).searchParams.get('host') === 'nuxt-v3') {
+    if (isNuxtV3) {
         // Nuxt DevTools v3 stores the token after its native authorization flow.
         const token = localStorage.getItem('__nuxt_dev_token__')
         if (!token) throw new Error('Authorize this browser in Nuxt DevTools, then refresh Files.')
@@ -121,9 +149,24 @@ const showStatus = (message: string, error = false): void => {
     browserStatus.classList.toggle('error-text', error)
 }
 
+const setEmptyRow = (message: string): void => {
+    filesBody.replaceChildren(el('tr', undefined, el('td', { colSpan: 5, className: 'empty-state' }, message)))
+}
+
 const reportFailure = async (failure: FilesDevtoolsFailure, current: () => boolean): Promise<void> => {
     await bridgeReady
     if (current()) devframe?.scope('nuxt-files-sdk').rpc.callEvent('report-failure', failure)
+}
+
+const fail = (
+    request: ReturnType<FilesBrowser['capture']>,
+    kind: FilesDevtoolsFailure['kind'],
+    error: unknown,
+    target?: string,
+): void => {
+    const message = errorMessage(error)
+    showStatus(message, true)
+    void reportFailure({ kind, message, ...(target === undefined ? {} : { target }) }, request.current)
 }
 
 const publishDiagnostics = async (): Promise<void> => {
@@ -147,35 +190,15 @@ const formatBytes = (bytes: number): string => {
 
 const displayName = (key: string): string => key.slice(browser.prefix.length).replace(/\/$/u, '') || key
 
-const actionButton = (label: string, action: () => void): HTMLButtonElement => {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'row-action'
-    button.textContent = label
-    button.addEventListener('click', action)
-    return button
-}
-
 const renderBreadcrumbs = (): void => {
     const parts = browser.prefix.split('/').filter(Boolean)
-    const nodes: Node[] = []
-    const root = actionButton('Root', () => {
-        browser.navigate(browser.storage)
-        void loadFiles()
-    })
-    root.className = 'breadcrumb'
-    nodes.push(root)
+    const nodes: (Node | string)[] = [
+        el('button', { type: 'button', className: 'breadcrumb', dataset: { prefix: '' } }, 'Root'),
+    ]
     let path = ''
     for (const part of parts) {
-        nodes.push(document.createTextNode('/'))
         path += `${part}/`
-        const target = path
-        const button = actionButton(part, () => {
-            browser.navigate(browser.storage, target)
-            void loadFiles()
-        })
-        button.className = 'breadcrumb'
-        nodes.push(button)
+        nodes.push('/', el('button', { type: 'button', className: 'breadcrumb', dataset: { prefix: path } }, part))
     }
     breadcrumbs.replaceChildren(...nodes)
 }
@@ -185,49 +208,31 @@ const rowActionButton = (
     action: 'download' | 'delete' | 'folder',
     key: string,
     className = 'row-action',
-): HTMLButtonElement => {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = className
-    button.textContent = label
-    button.dataset.action = action
-    button.dataset.key = key
-    return button
-}
+): HTMLButtonElement => el('button', { type: 'button', className, dataset: { action, key } }, label)
 
-const fileRow = (file: FileInfo): HTMLTableRowElement => {
-    const row = document.createElement('tr')
-    const name = document.createElement('td')
-    name.className = 'file-name'
-    name.textContent = displayName(file.key)
-    const size = document.createElement('td')
-    size.textContent = formatBytes(file.size)
-    const type = document.createElement('td')
-    type.textContent = file.contentType || 'application/octet-stream'
-    const modified = document.createElement('td')
-    modified.textContent = file.lastModified ? new Date(file.lastModified).toLocaleString() : '—'
-    const actions = document.createElement('td')
-    actions.className = 'actions'
-    actions.append(
-        rowActionButton('Download', 'download', file.key),
-        ...(access.write ? [rowActionButton('Delete', 'delete', file.key)] : []),
+const fileRow = (file: FileInfo): HTMLTableRowElement =>
+    el(
+        'tr',
+        undefined,
+        el('td', { className: 'file-name' }, displayName(file.key)),
+        el('td', undefined, formatBytes(file.size)),
+        el('td', undefined, file.contentType || 'application/octet-stream'),
+        el('td', undefined, file.lastModified ? new Date(file.lastModified).toLocaleString() : '—'),
+        el(
+            'td',
+            { className: 'actions' },
+            rowActionButton('Download', 'download', file.key),
+            access.write && rowActionButton('Delete', 'delete', file.key),
+        ),
     )
-    row.append(name, size, type, modified, actions)
-    return row
-}
 
-const folderRow = (folder: string): HTMLTableRowElement => {
-    const row = document.createElement('tr')
-    const name = document.createElement('td')
-    name.className = 'file-name'
-    name.append(rowActionButton(`📁 ${displayName(folder)}`, 'folder', folder, 'folder'))
-    const details = document.createElement('td')
-    details.colSpan = 4
-    details.className = 'folder-detail'
-    details.textContent = 'Folder'
-    row.append(name, details)
-    return row
-}
+const folderRow = (folder: string): HTMLTableRowElement =>
+    el(
+        'tr',
+        undefined,
+        el('td', { className: 'file-name' }, rowActionButton(`📁 ${displayName(folder)}`, 'folder', folder, 'folder')),
+        el('td', { colSpan: 4, className: 'folder-detail' }, 'Folder'),
+    )
 
 const refreshSnapshot = async (request: ReturnType<FilesBrowser['capture']>, force = false): Promise<void> => {
     if (!force && snapshot.storages.find(({ name }) => name === request.storage)?.initialized) return
@@ -249,7 +254,7 @@ const loadFiles = async (): Promise<void> => {
     snapshotController?.abort()
     const initializing = browser.initializing
     renderBreadcrumbs()
-    filesBody.innerHTML = '<tr><td colspan="5" class="empty-state">Loading files…</td></tr>'
+    setEmptyRow('Loading files…')
     showStatus('Loading…')
     previousButton.disabled = true
     nextButton.disabled = true
@@ -263,24 +268,15 @@ const loadFiles = async (): Promise<void> => {
             ...result.items.toSorted((left, right) => left.key.localeCompare(right.key)).map(fileRow),
         ]
         if (rows.length) filesBody.replaceChildren(...rows)
-        else filesBody.innerHTML = '<tr><td colspan="5" class="empty-state">No files in this location.</td></tr>'
+        else setEmptyRow('No files in this location.')
         showStatus(`${rows.length} item${rows.length === 1 ? '' : 's'}`)
         previousButton.disabled = !browser.hasPrevious
         nextButton.disabled = !browser.hasNext
         void refreshSnapshot(request)
     } catch (error) {
         if (!request.current()) return
-        filesBody.innerHTML = '<tr><td colspan="5" class="empty-state">Unable to load files.</td></tr>'
-        const message = error instanceof Error ? error.message : String(error)
-        showStatus(message, true)
-        void reportFailure(
-            {
-                kind: initializing ? 'initialization' : 'gateway',
-                message,
-                ...(browser.storage === undefined ? {} : { target: browser.storage }),
-            },
-            request.current,
-        )
+        setEmptyRow('Unable to load files.')
+        fail(request, initializing ? 'initialization' : 'gateway', error, browser.storage)
         previousButton.disabled = !browser.hasPrevious
         await refreshSnapshot(request, true)
     }
@@ -309,15 +305,11 @@ const downloadFile = async (key: string): Promise<void> => {
         if (file.size > 64 * 1024 * 1024)
             throw new Error('Large downloads require a browser with streaming file save support.')
         const url = URL.createObjectURL(await file.blob())
-        const link = document.createElement('a')
-        link.href = url
-        link.download = name
-        link.click()
+        el('a', { href: url, download: name }).click()
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
         if (request.current()) showStatus(`Downloaded ${key}`)
     } catch (error) {
-        if (!request.current()) return
-        showStatus(error instanceof Error ? error.message : String(error), true)
+        if (request.current()) showStatus(errorMessage(error), true)
     }
 }
 
@@ -331,10 +323,7 @@ const deleteFile = async (key: string): Promise<void> => {
         browser.reset()
         await loadFiles()
     } catch (error) {
-        if (!request.current()) return
-        const message = error instanceof Error ? error.message : String(error)
-        showStatus(message, true)
-        void reportFailure({ kind: 'delete', message, target: key }, request.current)
+        if (request.current()) fail(request, 'delete', error, key)
     }
 }
 
@@ -342,109 +331,100 @@ const uploadFile = async (file: File): Promise<void> => {
     const request = browser.capture()
     const key = `${request.prefix}${file.name}`
     if (file.size > access.maxUploadSize) {
-        const message = `${file.name} exceeds the ${formatBytes(access.maxUploadSize)} development upload limit.`
-        showStatus(message, true)
-        void reportFailure({ kind: 'upload', message, target: key }, request.current)
+        fail(
+            request,
+            'upload',
+            `${file.name} exceeds the ${formatBytes(access.maxUploadSize)} development upload limit.`,
+            key,
+        )
         return
     }
-    const files = request.client
     try {
         if (!window.confirm(`Upload ${key}? This may replace an existing file.`)) return
         showStatus(`Uploading ${key}…`)
-        await files.upload(key, file, { contentType: file.type || 'application/octet-stream' })
+        await request.client.upload(key, file, { contentType: file.type || 'application/octet-stream' })
         if (!request.current()) return
         browser.reset()
         await loadFiles()
     } catch (error) {
-        if (!request.current()) return
-        const message = error instanceof Error ? error.message : String(error)
-        showStatus(message, true)
-        void reportFailure({ kind: 'upload', message, target: key }, request.current)
+        if (request.current()) fail(request, 'upload', error, key)
     }
 }
 
 const capabilityDetails = (caps?: AdapterCapabilities): HTMLElement => {
-    if (!caps) {
-        const pending = document.createElement('span')
-        pending.textContent = 'Available after initialization'
-        return pending
-    }
-    const details = document.createElement('details')
-    const title = document.createElement('summary')
-    title.textContent = 'Native capabilities'
-    const values = document.createElement('dl')
+    if (!caps) return el('span', undefined, 'Available after initialization')
+    const values = el('dl')
     const append = (value: unknown, path = ''): void => {
         if (isRecord(value)) {
             for (const [key, child] of Object.entries(value)) append(child, path ? `${path}.${key}` : key)
             return
         }
-        const label = document.createElement('dt')
-        label.textContent = path
-        const content = document.createElement('dd')
-        content.textContent = `${String(value)}${path.endsWith('maxExpiresIn') ? ' seconds' : ''}`
-        values.append(label, content)
+        values.append(
+            el('dt', undefined, path),
+            el('dd', undefined, `${String(value)}${path.endsWith('maxExpiresIn') ? ' seconds' : ''}`),
+        )
     }
     append(caps)
-    details.append(title, values)
-    return details
+    return el('details', undefined, el('summary', undefined, 'Native capabilities'), values)
+}
+
+const safeDocsLink = (docs?: string): HTMLAnchorElement | false => {
+    if (!docs) return false
+    try {
+        const parsed = new URL(docs)
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+        return el('a', { href: parsed.href, target: '_blank', rel: 'noreferrer' }, 'Troubleshooting')
+    } catch {
+        return false
+    }
 }
 
 const renderSnapshot = (): void => {
-    element('#dependencies', HTMLElement).replaceChildren(
-        ...snapshot.dependencies.map((item) => {
-            const row = document.createElement('p')
-            row.textContent = `${item.storage ?? item.subpath}: ${item.dependency} — ${item.status}. ${item.reason}`
-            return row
-        }),
+    dependenciesEl.replaceChildren(
+        ...snapshot.dependencies.map((item) =>
+            el('p', undefined, `${item.storage ?? item.subpath}: ${item.dependency} — ${item.status}. ${item.reason}`),
+        ),
     )
     summary.textContent = `${snapshot.storages.length} configured storage${snapshot.storages.length === 1 ? '' : 's'}`
-    element('#storages', HTMLTableSectionElement).replaceChildren(
-        ...snapshot.storages.map((item) => {
-            const row = document.createElement('tr')
-            for (const value of [item.name ?? 'Single storage', item.adapter, item.plugins.join(', ') || '—']) {
-                const cell = document.createElement('td')
-                cell.textContent = value
-                row.append(cell)
-            }
-            const statusCell = document.createElement('td')
-            const status = document.createElement('span')
-            status.className = `status ${item.initialized ? 'success' : 'idle'}`
-            status.textContent = item.initialized ? 'Initialized' : 'Not initialized'
-            statusCell.append(status)
-            row.append(statusCell)
-            const capabilitiesCell = document.createElement('td')
-            capabilitiesCell.append(capabilityDetails(item.capabilities))
-            row.append(capabilitiesCell)
-            return row
+    storagesEl.replaceChildren(
+        ...snapshot.storages.map((item) =>
+            el(
+                'tr',
+                undefined,
+                el('td', undefined, item.name ?? 'Single storage'),
+                el('td', undefined, item.adapter),
+                el('td', undefined, item.plugins.join(', ') || '—'),
+                el(
+                    'td',
+                    undefined,
+                    el(
+                        'span',
+                        { className: `status ${item.initialized ? 'success' : 'idle'}` },
+                        item.initialized ? 'Initialized' : 'Not initialized',
+                    ),
+                ),
+                el('td', undefined, capabilityDetails(item.capabilities)),
+            ),
+        ),
+    )
+    if (!snapshot.diagnostics.length) {
+        diagnosticsEl.textContent = 'No integration diagnostics.'
+        return
+    }
+    diagnosticsEl.replaceChildren(
+        ...snapshot.diagnostics.map((item) => {
+            const link = safeDocsLink(item.docs)
+            return el(
+                'p',
+                { className: item.level },
+                el('strong', undefined, `${item.code}: ${item.message}`),
+                Boolean(item.hint) && el('br'),
+                item.hint,
+                Boolean(link) && el('br'),
+                link,
+            )
         }),
     )
-    const diagnostics = element('#diagnostics', HTMLElement)
-    if (!snapshot.diagnostics.length) diagnostics.textContent = 'No integration diagnostics.'
-    else
-        diagnostics.replaceChildren(
-            ...snapshot.diagnostics.map((item) => {
-                const message = document.createElement('p')
-                message.className = item.level
-                const diagnosticTitle = document.createElement('strong')
-                diagnosticTitle.textContent = `${item.code}: ${item.message}`
-                message.append(diagnosticTitle)
-                if (item.hint) message.append(document.createElement('br'), item.hint)
-                if (item.docs) {
-                    try {
-                        const parsedDocs = new URL(item.docs)
-                        if (parsedDocs.protocol === 'https:' || parsedDocs.protocol === 'http:') {
-                            const link = document.createElement('a')
-                            link.href = parsedDocs.href
-                            link.target = '_blank'
-                            link.rel = 'noreferrer'
-                            link.textContent = 'Troubleshooting'
-                            message.append(document.createElement('br'), link)
-                        }
-                    } catch {}
-                }
-                return message
-            }),
-        )
 }
 
 const initialize = async (): Promise<void> => {
@@ -469,12 +449,7 @@ const initialize = async (): Promise<void> => {
         void publishDiagnostics()
         const previousStorage = browser.storage
         storageSelect.replaceChildren(
-            ...snapshot.storages.map((item) => {
-                const option = document.createElement('option')
-                option.value = item.name ?? ''
-                option.textContent = item.name ?? 'Single storage'
-                return option
-            }),
+            ...snapshot.storages.map((item) => el('option', { value: item.name ?? '' }, item.name ?? 'Single storage')),
         )
         storageSelect.hidden = snapshot.storages.length < 2
         const selected = snapshot.storages.some(({ name }) => name === previousStorage)
@@ -492,9 +467,7 @@ const initialize = async (): Promise<void> => {
     } catch (error) {
         if (id !== initializationId || !request.current()) return
         summary.textContent = 'Unable to load Files development tools'
-        const message = error instanceof Error ? error.message : String(error)
-        showStatus(message, true)
-        void reportFailure({ kind: 'gateway', message }, request.current)
+        fail(request, 'gateway', error)
     }
 }
 
@@ -516,12 +489,12 @@ const copyDiagnostics = async (): Promise<void> => {
         await navigator.clipboard.writeText(text)
         showStatus('Copied diagnostics.')
     } catch (error) {
-        showStatus(error instanceof Error ? error.message : String(error), true)
+        showStatus(errorMessage(error), true)
     }
 }
 
 const initializeBridge = async (): Promise<void> => {
-    if (new URL(window.location.href).searchParams.get('host') === 'nuxt-v3') return
+    if (isNuxtV3) return
     try {
         devframe = await connectDevframe({ simpleAuth: false })
         const rpc = devframe.scope('nuxt-files-sdk').rpc
@@ -530,6 +503,13 @@ const initializeBridge = async (): Promise<void> => {
     } catch {}
 }
 
+breadcrumbs.addEventListener('click', (event) => {
+    const target =
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-prefix]') : null
+    if (!target) return
+    browser.navigate(browser.storage, target.dataset.prefix || undefined)
+    void loadFiles()
+})
 filesBody.addEventListener('click', (event) => {
     const target =
         event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-action]') : null
