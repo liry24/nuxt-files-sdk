@@ -37,7 +37,8 @@ export const gatewayRoutes = (
             typeof route !== 'object' ||
             !('path' in route) ||
             typeof route.path !== 'string' ||
-            !/^\/(?:[\w.~-]+(?:\/[\w.~-]+)*)?$/u.test(route.path)
+            !/^\/(?:[\w.~-]+(?:\/[\w.~-]+)*)?$/u.test(route.path) ||
+            route.path.split('/').some((segment) => segment === '.' || segment === '..')
         ) {
             throw diagnostics.NUXT_FILES_INVALID_ROUTE({ reason: 'Each route needs a static absolute path.' })
         }
@@ -72,7 +73,7 @@ export const providerCode = (adapters: ProviderSlug[]): { imports: string; facto
 })
 
 export const prepareFilesConfig = async (options: FilesConfigLoaderOptions) => {
-    const original = await readFilesConfigSource(options.configPath)
+    const original = options.source ?? (await readFilesConfigSource(options.configPath))
     if (original === undefined) {
         options.onUnconfigured?.()
         return undefined

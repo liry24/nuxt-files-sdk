@@ -6,6 +6,7 @@ import { afterAll, expect, test } from 'vite-plus/test'
 
 import { loadFilesConfig } from '../../packages/nuxt-files-sdk/src/config/load'
 import { mergeFilesConfig } from '../../packages/nuxt-files-sdk/src/config/merge'
+import { prepareFilesConfig } from '../../packages/nuxt-files-sdk/src/config/prepare'
 import { pruneFilesConfigSource } from '../../packages/nuxt-files-sdk/src/config/prune'
 import { normalizeFilesConfig } from '../../packages/nuxt-files-sdk/src/runtime/normalize'
 
@@ -184,4 +185,216 @@ test.each([
     const selected = pruneFilesConfigSource(source, 'files.config.ts', ['production'])
     expect(selected).toContain("adapter: 'memory'")
     expect(selected).not.toContain('inactive')
+})
+
+test('rejects spread and dynamic keys inside $env while resolving static template keys', () => {
+    const withStaticTemplate =
+        "export default { storage: { adapter: 'memory' }, $env: { [`staging`]: { storage: { prefix: 'staging' } }, [`preview`]: { storage: { prefix: 'PREVIEW_SECRET' } } } }"
+    const selected = pruneFilesConfigSource(withStaticTemplate, 'files.config.ts', ['staging'])
+    expect(selected).toContain("prefix: 'staging'")
+    expect(selected).not.toContain('PREVIEW_SECRET')
+
+    const withSpread =
+        "const shared = { staging: { storage: { prefix: 'staging' } } }\nexport default { storage: { adapter: 'memory' }, $env: { ...shared } }"
+    expect(() => pruneFilesConfigSource(withSpread, 'files.config.ts', ['staging'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+
+    const withDynamicKey =
+        "const envName = 'staging'\nexport default { storage: { adapter: 'memory' }, $env: { [envName]: { storage: { prefix: 'staging' } } } }"
+    expect(() => pruneFilesConfigSource(withDynamicKey, 'files.config.ts', ['staging'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
+
+test('rejects root spread and dynamic keys during pruning while pruning static template keys', () => {
+    const withStaticTemplate =
+        "export default { storage: { adapter: 'memory' }, [`$development`]: { storage: { config: { root: 'DEV_SECRET' } } } }"
+    const selected = pruneFilesConfigSource(withStaticTemplate, 'files.config.ts', ['production'])
+    expect(selected).not.toContain('DEV_SECRET')
+
+    const withRootSpread =
+        "const devOnly = { $development: { storage: { config: { root: 'DEV_SECRET' } } } }\nexport default { storage: { adapter: 'memory' }, ...devOnly }"
+    expect(() => pruneFilesConfigSource(withRootSpread, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+
+    const withDynamicRootKey =
+        "const key = '$development'\nexport default { storage: { adapter: 'memory' }, [key]: { storage: { config: { root: 'DEV_SECRET' } } } }"
+    expect(() => pruneFilesConfigSource(withDynamicRootKey, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
+
+test.each([
+    ['files.config.ts', 'export const config = LITERAL; export default config'],
+    ['files.config.ts', 'const config = LITERAL; export { config as default }'],
+    ['files.config.ts', 'const base = LITERAL; const config = base; export default config'],
+    ['files.config.ts', 'export default (LITERAL)!'],
+    ['files.config.ts', 'export default <const>LITERAL'],
+    ['files.config.cjs', 'module.exports = LITERAL'],
+])('prunes static configuration across export forms and TS wrappers: %s (%s)', (filename, template) => {
+    const literal = "{ storage: { adapter: 'memory' }, $development: { storage: { prefix: 'DEV_SECRET' } } }"
+    const selected = pruneFilesConfigSource(template.replace('LITERAL', literal), filename, ['production'])
+    expect(selected).toContain("adapter: 'memory'")
+    expect(selected).not.toContain('DEV_SECRET')
+})
+
+test('rejects arbitrary call expressions that are not defineFilesConfig', () => {
+    const source =
+        "export default Object.assign({ storage: { adapter: 'memory' } }, { $development: { storage: { prefix: 'DEV_SECRET' } } })"
+    expect(() => pruneFilesConfigSource(source, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
+
+test('preserves non-plain objects such as URL, Date, RegExp, and class instances during merge', () => {
+    class CustomClient {
+        readonly name: string
+        constructor(name: string) {
+            this.name = name
+        }
+        describe() {
+            return `client:${this.name}`
+        }
+    }
+    const baseClient = new CustomClient('base')
+    const devClient = new CustomClient('dev')
+    const baseUrl = new URL('https://base.example.test')
+    const devUrl = new URL('https://dev.example.test')
+    const baseDate = new Date('2025-01-01T00:00:00.000Z')
+    const devDate = new Date('2026-01-01T00:00:00.000Z')
+    const basePattern = /^base/u
+    const devPattern = /^dev/u
+
+    const merged = mergeFilesConfig(
+        { storage: { config: { endpoint: devUrl, created: devDate, pattern: devPattern, client: devClient } } },
+        {
+            storage: {
+                adapter: 's3',
+                config: { endpoint: baseUrl, created: baseDate, pattern: basePattern, client: baseClient, keep: true },
+            },
+        },
+    )
+    const config = (merged.storage as { config: Record<string, unknown> }).config
+    expect(config.endpoint).toBe(devUrl)
+    expect((config.endpoint as URL).href).toBe('https://dev.example.test/')
+    expect(config.created).toBe(devDate)
+    expect((config.created as Date).toISOString()).toBe('2026-01-01T00:00:00.000Z')
+    expect(config.pattern).toBe(devPattern)
+    expect(config.client).toBe(devClient)
+    expect((config.client as CustomClient).describe()).toBe('client:dev')
+    expect(config.keep).toBe(true)
+})
+
+test('handles storage shape switches, explicit undefined adapter, prototype keys, and env name safely', () => {
+    const singleToNamed = mergeFilesConfig(
+        { storage: { uploads: { adapter: 'memory' } } },
+        { storage: { adapter: 'fs', config: { root: '.data' } } },
+    )
+    expect(singleToNamed.storage).toEqual({ uploads: { adapter: 'memory' } })
+    expect([...normalizeFilesConfig(singleToNamed).keys()]).toEqual(['uploads'])
+
+    const namedToSingle = mergeFilesConfig(
+        { storage: { adapter: 'memory' } },
+        { storage: { uploads: { adapter: 'r2', config: { bucket: 'prod' } } } },
+    )
+    expect(namedToSingle.storage).toEqual({ adapter: 'memory' })
+    expect([...normalizeFilesConfig(namedToSingle).keys()]).toEqual([undefined])
+
+    const undefinedAdapter = mergeFilesConfig(
+        { storage: { adapter: undefined, prefix: 'dev' } },
+        { storage: { adapter: 'fs', config: { root: '.data' } } },
+    )
+    expect(undefinedAdapter.storage).toEqual({ adapter: 'fs', config: { root: '.data' }, prefix: 'dev' })
+
+    const inheritedKey = mergeFilesConfig(
+        { storage: { toString: undefined } },
+        { storage: { uploads: { adapter: 'memory' } } },
+    )
+    expect(Object.hasOwn(inheritedKey.storage as object, 'toString')).toBe(false)
+    expect([...normalizeFilesConfig(inheritedKey).keys()]).toEqual(['uploads'])
+
+    const protoPayload = JSON.parse('{"storage":{"__proto__":{"polluted":true}}}') as Record<string, unknown>
+    const safeMerged = mergeFilesConfig(protoPayload, { storage: { adapter: 'memory' } })
+    expect((safeMerged.storage as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(safeMerged.storage)).toBe(Object.prototype)
+})
+
+test('does not merge the $env container itself when environment name is "env"', async () => {
+    const config = await load(
+        `export default {
+      storage: { adapter: 'memory' },
+      $env: { staging: { storage: { adapter: 'fs', config: { root: 's' } } } },
+    }`,
+        ['env'],
+    )
+    expect(config).toEqual({ storage: { adapter: 'memory' } })
+})
+
+test('validates environment storage strictly, recognizes custom $<name> branches, and distinguishes CJS default property', async () => {
+    let unconfiguredCalls = 0
+    const directory = await mkdtemp(resolve(tmpdir(), 'files-load-'))
+    directories.push(directory)
+
+    const invalidBranchPath = resolve(directory, 'invalid-branch.mjs')
+    await writeFile(invalidBranchPath, 'export default { $test: { storage: false } }')
+    await expect(
+        loadFilesConfig({
+            configPath: invalidBranchPath,
+            environments: ['production'],
+            onUnconfigured: () => {
+                unconfiguredCalls++
+            },
+        }),
+    ).resolves.toBeUndefined()
+    expect(unconfiguredCalls).toBe(1)
+
+    const customBranchPath = resolve(directory, 'custom-branch.mjs')
+    await writeFile(customBranchPath, "export default { $staging: { storage: { adapter: 'memory' } } }")
+    await expect(
+        loadFilesConfig({
+            configPath: customBranchPath,
+            environments: ['production'],
+            onUnconfigured: () => {
+                unconfiguredCalls++
+            },
+        }),
+    ).resolves.toBeUndefined()
+    expect(unconfiguredCalls).toBe(1)
+
+    const cjsDefaultKeyPath = resolve(directory, 'cjs-default.cjs')
+    await writeFile(cjsDefaultKeyPath, "module.exports = { default: 'blob', storage: { blob: { adapter: 'memory' } } }")
+    const cjsLoaded = await loadFilesConfig({ configPath: cjsDefaultKeyPath, environments: ['production'] })
+    expect(cjsLoaded?.storage).toEqual({ blob: { adapter: 'memory' } })
+
+    const namedOnlyEsmPath = resolve(directory, 'named-only.mjs')
+    await writeFile(namedOnlyEsmPath, "export const storage = { adapter: 'memory' }")
+    await expect(loadFilesConfig({ configPath: namedOnlyEsmPath, environments: ['production'] })).rejects.toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }),
+    )
+})
+
+test('prepareFilesConfig honors provided source without reading from disk', async () => {
+    const directory = await mkdtemp(resolve(tmpdir(), 'files-prepare-source-'))
+    directories.push(directory)
+    const missingPath = resolve(directory, 'virtual.files.config.ts')
+    const prepared = await prepareFilesConfig({
+        configPath: missingPath,
+        environments: ['production'],
+        source: "export default { storage: { adapter: 'memory', prefix: 'inline' } }",
+    })
+    expect(prepared?.adapters).toEqual(['memory'])
+    expect(prepared?.source).toContain("prefix: 'inline'")
+})
+
+test('pruneFilesConfigSource rewrites active dynamic relative imports without clobbering pruned branches', () => {
+    const source = `export default {
+    storage: { adapter: 'memory' },
+    routes: [{ path: '/api/files', authorize: async () => (await import('./auth')).check() }],
+    $development: { routes: [{ path: '/dev', authorize: async () => (await import('./dev-auth')).check() }] },
+}`
+    const selected = pruneFilesConfigSource(source, 'E:/project/files.config.ts', ['production'])
+    expect(selected).toContain('E:/project/auth')
+    expect(selected).not.toContain('dev-auth')
 })

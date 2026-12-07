@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { extname, isAbsolute } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Jiti, ModuleCache, TransformOptions } from 'jiti'
@@ -15,6 +15,7 @@ interface SourceNode {
     arguments?: SourceNode[]
     importKind?: string
     exportKind?: string
+    specifiers?: Array<{ importKind?: string; exportKind?: string }>
 }
 interface SourcePath {
     node: SourceNode
@@ -42,6 +43,14 @@ const normalize = (path: string) => {
     return process.platform === 'win32' ? normalized.toLowerCase() : normalized
 }
 
+const canonical = (path: string) => {
+    try {
+        return normalize(realpathSync(path))
+    } catch {
+        return normalize(resolve(path))
+    }
+}
+
 /** Create one fresh source graph per config load, retaining Jiti's resolver and compiler. */
 export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource }: ConfigEvaluatorOptions) => {
     const { createJiti } = await import('jiti')
@@ -53,13 +62,16 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
     const results = new Map<string, unknown>()
     const failures = new Map<string, unknown>()
     const dependencies = new Map<string, Set<string>>()
+    const cacheKeys = new Map<string, string>()
     const bridgeId = 'nuxt-files-sdk:config-source-bridge'
     const roots = nativeRoots.map(normalize)
     const sourceSpecifier = (id: string) =>
         id.startsWith('.') ||
         isAbsolute(id) ||
         id.startsWith('file:') ||
-        Object.keys(alias).some((key) => id === key || id.startsWith(`${key}/`))
+        Object.keys(alias).some((key) =>
+            key.endsWith('/') ? id.startsWith(key) : id === key || id.startsWith(`${key}/`),
+        )
     const sourceFile = (id: string, filename: string) =>
         sourceSpecifier(id) &&
         !roots.some((root) => normalize(filename) === root || normalize(filename).startsWith(`${root}/`))
@@ -82,10 +94,17 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
                         const origin = opts.filename
                         if (!origin) throw new Error('Files config source has no filename.')
                         const rewriteStatic = ({ node }: SourcePath) => {
+                            const typeOnlySpecifiers =
+                                Array.isArray(node.specifiers) &&
+                                node.specifiers.length > 0 &&
+                                node.specifiers.every(
+                                    (specifier) => specifier.importKind === 'type' || specifier.exportKind === 'type',
+                                )
                             if (
                                 typeof node.source?.value === 'string' &&
                                 node.importKind !== 'type' &&
-                                node.exportKind !== 'type'
+                                node.exportKind !== 'type' &&
+                                !typeOnlySpecifiers
                             )
                                 node.source.value = virtualize(node.source.value, origin, !!opts.async)
                         }
@@ -119,7 +138,8 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
         })
 
     function instance(filename: string): Jiti {
-        const existing = instances.get(filename)
+        const key = normalize(filename)
+        const existing = instances.get(key)
         if (existing) return existing
         const jiti = createJiti(filename, {
             alias,
@@ -139,7 +159,7 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
                 ...opts,
                 babel: { ...opts.babel, plugins: [...(opts.babel?.plugins ?? []), rewriteImports(opts)] },
             })
-        instances.set(filename, jiti)
+        instances.set(key, jiti)
         return jiti
     }
 
@@ -162,13 +182,19 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
     }
 
     function evaluate(filename: string, async: boolean, source?: string): unknown {
-        if (failures.has(filename)) throw failures.get(filename)
-        if (results.has(filename)) return results.get(filename)
+        const key = canonical(filename)
+        if (failures.has(key)) throw failures.get(key)
+        if (results.has(key)) return results.get(key)
+        if (!async && pending.has(key)) {
+            throw new Error(`Cannot synchronously require "${filename}" while it is being imported asynchronously.`)
+        }
         // Jiti inserts its real Module into this public cache before running the code.
         // Synchronous requires and circular imports retain its partial-export behavior.
-        if (cache[filename]) return cache[filename].exports
+        const cachedFilename = cacheKeys.get(key) ?? filename
+        if (cache[cachedFilename]) return cache[cachedFilename].exports
         try {
             onSource?.(filename)
+            cacheKeys.set(key, filename)
             const result = instance(filename).evalModule(source ?? readFileSync(filename, 'utf8'), {
                 filename,
                 async,
@@ -176,25 +202,25 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
                 cache,
             })
             if (!async) {
-                results.set(filename, result)
+                results.set(key, result)
                 return result
             }
             const completion = Promise.resolve(result).then(
                 (value) => {
-                    results.set(filename, value)
-                    pending.delete(filename)
+                    results.set(key, value)
+                    pending.delete(key)
                     return value
                 },
                 (error: unknown) => {
-                    failures.set(filename, error)
-                    pending.delete(filename)
+                    failures.set(key, error)
+                    pending.delete(key)
                     throw error
                 },
             )
-            pending.set(filename, completion)
+            pending.set(key, completion)
             return completion
         } catch (error) {
-            failures.set(filename, error)
+            failures.set(key, error)
             throw error
         }
     }
@@ -209,12 +235,14 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
             onSource?.(filename)
             return jiti.import(id)
         }
-        const circular = reaches(filename, origin)
-        const edges = dependencies.get(origin) ?? new Set<string>()
-        edges.add(filename)
-        dependencies.set(origin, edges)
+        const originKey = canonical(origin)
+        const targetKey = canonical(filename)
+        const circular = reaches(targetKey, originKey)
+        const edges = dependencies.get(originKey) ?? new Set<string>()
+        edges.add(targetKey)
+        dependencies.set(originKey, edges)
         // Await another import's evaluation unless that would deadlock a cycle.
-        return (!circular && pending.get(filename)) || evaluate(filename, true)
+        return (!circular && pending.get(targetKey)) || evaluate(filename, true)
     }
 
     function requireFrom(id: string, origin: string): unknown {
@@ -229,13 +257,14 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
     }
 
     function requireFor(origin: string): Jiti {
-        const existing = requires.get(origin)
+        const key = normalize(origin)
+        const existing = requires.get(key)
         if (existing) return existing
         // Preserve resolve/cache/extensions/main and captured require aliases.
         const wrapped = new Proxy(instance(origin), {
             apply: (_target, _this, args: [string]) => requireFrom(args[0], origin),
         })
-        requires.set(origin, wrapped)
+        requires.set(key, wrapped)
         return wrapped
     }
 

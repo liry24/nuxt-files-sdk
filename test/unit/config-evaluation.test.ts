@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -251,4 +251,89 @@ export default { storage: { adapter: memory, prefix: String(revision) } }`,
     await writeFile(configPath, 'globalThis.filesConfigRuns.count++; throw globalThis.filesConfigError')
     await expect(load()).rejects.toBe(error)
     expect(counter.count).toBe(1)
+})
+
+test('deduplicates modules and detects cycles across symlinks using canonical graph keys', async () => {
+    const root = await directory()
+    const realHelper = resolve(root, 'helper.mjs')
+    const linkedHelper = resolve(root, 'helper-link.mjs')
+    const configPath = resolve(root, 'files.config.mjs')
+    const counter = { root: 0, helper: 0 }
+    vi.stubGlobal('filesConfigRuns', counter)
+    await writeFile(
+        realHelper,
+        `import { value } from './files.config.mjs'
+globalThis.filesConfigRuns.helper++
+export const readValue = () => value`,
+    )
+    await symlink(realHelper, linkedHelper)
+    await writeFile(
+        configPath,
+        `import { readValue as directRead } from './helper.mjs'
+import { readValue as linkedRead } from './helper-link.mjs'
+globalThis.filesConfigRuns.root++
+export const value = 7
+export default { direct: directRead(), linked: linkedRead() }`,
+    )
+    const evaluate = await evaluator()
+    const config = (await evaluate(configPath)) as { default: { direct: number; linked: number } }
+    expect(config.default).toEqual({ direct: 7, linked: 7 })
+    expect(counter).toEqual({ root: 1, helper: 1 })
+})
+
+test('handles trailing-slash aliases, skips inline type-only imports, and rejects sync require during async import', async () => {
+    const root = await directory()
+    const helpers = resolve(root, 'helpers')
+    await mkdir(helpers, { recursive: true })
+    const valueFile = resolve(helpers, 'value.mjs')
+    const typeOnlyFile = resolve(helpers, 'types.ts')
+    const configPath = resolve(root, 'files.config.ts')
+    const counter = { typeRuns: 0 }
+    vi.stubGlobal('filesConfigRuns', counter)
+
+    await writeFile(typeOnlyFile, 'globalThis.filesConfigRuns.typeRuns++; export type Label = string')
+    for (const revision of [1, 2]) {
+        await writeFile(valueFile, `export const revision = ${revision}`)
+        await writeFile(
+            configPath,
+            `import { revision } from '~/value.mjs'
+import { type Label } from '~/types.ts'
+const label: Label = String(revision)
+export default { storage: { adapter: 'memory', prefix: label } }`,
+        )
+        const config = await loadFilesConfig({
+            configPath,
+            environments: ['production'],
+            alias: { '~/': `${helpers}/` },
+        })
+        expect(config?.storage).toMatchObject({ prefix: String(revision) })
+    }
+    expect(counter.typeRuns).toBe(0)
+
+    const asyncHelper = resolve(root, 'async-helper.mjs')
+    const cjsReader = resolve(root, 'reader.cjs')
+    const mixedConfig = resolve(root, 'mixed.config.mjs')
+    await writeFile(
+        asyncHelper,
+        `await new Promise((resolve) => setTimeout(resolve, 15))
+export const ready = true`,
+    )
+    await writeFile(cjsReader, `module.exports = () => require('./async-helper.mjs')`)
+    await writeFile(
+        mixedConfig,
+        `import readSync from './reader.cjs'
+const pendingImport = import('./async-helper.mjs')
+let syncError
+try {
+    readSync()
+} catch (error) {
+    syncError = error instanceof Error ? error.message : String(error)
+}
+const resolved = await pendingImport
+export default { syncError, ready: resolved.ready }`,
+    )
+    const evaluate = await evaluator()
+    const mixed = (await evaluate(mixedConfig)) as { default: { syncError: string; ready: boolean } }
+    expect(mixed.default.syncError).toContain('Cannot synchronously require')
+    expect(mixed.default.ready).toBe(true)
 })

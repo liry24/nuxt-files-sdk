@@ -31,14 +31,23 @@ export const readFilesConfigSource = async (configPath: string): Promise<string 
 const isUnconfiguredStorage = (storage: unknown): boolean =>
     storage == null || (isObject(storage) && Object.keys(storage).length === 0)
 
+const isConfiguredStorage = (storage: unknown): boolean => isObject(storage) && Object.keys(storage).length > 0
+
 const hasEnvironmentStorage = (config: Record<string, unknown>): boolean =>
     [
-        config.$development,
-        config.$production,
-        config.$test,
-        config.$prerender,
+        ...Object.entries(config)
+            .filter(([key]) => key.startsWith('$') && key !== '$env')
+            .map(([, value]) => value),
         ...(isObject(config.$env) ? Object.values(config.$env) : []),
-    ].some((branch) => isObject(branch) && !isUnconfiguredStorage(branch.storage))
+    ].some((branch) => isObject(branch) && isConfiguredStorage(branch.storage))
+
+const extractDefaultExport = (module: unknown): unknown => {
+    if (!isObject(module)) return module
+    const isEsmNamespace =
+        Reflect.get(module, Symbol.toStringTag) === 'Module' ||
+        (Object.hasOwn(module, '__esModule') && Reflect.get(module, '__esModule') === true)
+    return isEsmNamespace ? ('default' in module ? module.default : undefined) : module
+}
 
 export const loadFilesConfig = async ({
     configPath,
@@ -67,7 +76,7 @@ export const loadFilesConfig = async ({
     })
     const code = injectImports ? (await injectImports(source, configPath)).code : source
     const module = await evaluate(configPath, code)
-    const raw = isObject(module) && 'default' in module ? module.default : module
+    const raw = extractDefaultExport(module)
     if (!isObject(raw))
         throw runtimeDiagnostics.NUXT_FILES_INVALID_CONFIG({ reason: 'Files configuration must be an object.' })
     const config = selectFilesEnvironment(raw, environments)
