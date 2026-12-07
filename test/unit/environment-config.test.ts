@@ -285,3 +285,48 @@ test('preserves non-plain objects such as URL, Date, RegExp, and class instances
     expect((config.client as CustomClient).describe()).toBe('client:dev')
     expect(config.keep).toBe(true)
 })
+
+test('handles storage shape switches, explicit undefined adapter, prototype keys, and env name safely', () => {
+    const singleToNamed = mergeFilesConfig(
+        { storage: { uploads: { adapter: 'memory' } } },
+        { storage: { adapter: 'fs', config: { root: '.data' } } },
+    )
+    expect(singleToNamed.storage).toEqual({ uploads: { adapter: 'memory' } })
+    expect([...normalizeFilesConfig(singleToNamed).keys()]).toEqual(['uploads'])
+
+    const namedToSingle = mergeFilesConfig(
+        { storage: { adapter: 'memory' } },
+        { storage: { uploads: { adapter: 'r2', config: { bucket: 'prod' } } } },
+    )
+    expect(namedToSingle.storage).toEqual({ adapter: 'memory' })
+    expect([...normalizeFilesConfig(namedToSingle).keys()]).toEqual([undefined])
+
+    const undefinedAdapter = mergeFilesConfig(
+        { storage: { adapter: undefined, prefix: 'dev' } },
+        { storage: { adapter: 'fs', config: { root: '.data' } } },
+    )
+    expect(undefinedAdapter.storage).toEqual({ adapter: 'fs', config: { root: '.data' }, prefix: 'dev' })
+
+    const inheritedKey = mergeFilesConfig(
+        { storage: { toString: undefined } },
+        { storage: { uploads: { adapter: 'memory' } } },
+    )
+    expect(Object.hasOwn(inheritedKey.storage as object, 'toString')).toBe(false)
+    expect([...normalizeFilesConfig(inheritedKey).keys()]).toEqual(['uploads'])
+
+    const protoPayload = JSON.parse('{"storage":{"__proto__":{"polluted":true}}}') as Record<string, unknown>
+    const safeMerged = mergeFilesConfig(protoPayload, { storage: { adapter: 'memory' } })
+    expect((safeMerged.storage as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(safeMerged.storage)).toBe(Object.prototype)
+})
+
+test('does not merge the $env container itself when environment name is "env"', async () => {
+    const config = await load(
+        `export default {
+      storage: { adapter: 'memory' },
+      $env: { staging: { storage: { adapter: 'fs', config: { root: 's' } } } },
+    }`,
+        ['env'],
+    )
+    expect(config).toEqual({ storage: { adapter: 'memory' } })
+})
