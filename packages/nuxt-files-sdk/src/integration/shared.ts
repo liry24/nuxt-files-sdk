@@ -65,6 +65,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const prepare = async () => {
         let unconfigured = false
         const result = await prepareFilesConfig({
+            sdk,
             configPath,
             environments: options.environments,
             alias: options.aliases(),

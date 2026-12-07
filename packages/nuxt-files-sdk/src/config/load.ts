@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { FilesConfig } from '../config'
-import { registerSdkAliases, resolveOwnedSdk } from '../integration/resolve'
+import { registerSdkAliases, resolveOwnedSdk, type PackageInfo } from '../integration/resolve'
 import { runtimeDiagnostics } from '../runtime/diagnostics'
 import { isObject, normalizeFilesConfig } from '../runtime/normalize'
 import { createFilesConfigEvaluator } from './evaluate'
@@ -16,6 +16,7 @@ export interface FilesConfigLoaderOptions {
     source?: string
     onSource?: ((filename: string) => void) | undefined
     onUnconfigured?: (() => void) | undefined
+    sdk?: PackageInfo | undefined
 }
 
 /** Only a missing entry file is optional; imported files and other I/O failures remain errors. */
@@ -57,6 +58,7 @@ export const loadFilesConfig = async ({
     source,
     onSource,
     onUnconfigured,
+    sdk: ownedSdk,
 }: FilesConfigLoaderOptions): Promise<FilesConfig | undefined> => {
     source ??= await readFilesConfigSource(configPath)
     if (source === undefined) {
@@ -65,7 +67,7 @@ export const loadFilesConfig = async ({
     }
     // A normal import cannot honor source aliases/injection or fresh referenced files.
     // Evaluate the source once; never retry an authored failure with another loader.
-    const sdk = resolveOwnedSdk()
+    const sdk = ownedSdk ?? resolveOwnedSdk()
     const evaluate = await createFilesConfigEvaluator({
         alias: {
             ...registerSdkAliases(alias ?? {}, sdk),
