@@ -72,3 +72,15 @@ test('rejects non-plain objects like Map, Set, Date, and RegExp instead of treat
         }),
     ).rejects.toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
 })
+
+test('rejects blank adapter names, blank storage keys, and mixed single/named storage shapes', () => {
+    for (const invalid of [
+        { storage: { adapter: '' } },
+        { storage: { adapter: '   ' } },
+        { storage: { '': { adapter: 'memory' } } },
+        { storage: { '   ': { adapter: 'memory' } } },
+        { storage: { adapter: 'memory', uploads: { adapter: 'memory' } } },
+    ]) {
+        expect(() => selectedAdapters(invalid)).toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
+    }
+})
