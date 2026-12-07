@@ -2,7 +2,7 @@ export default defineAppConfig({
     docs: {
         title: 'Nuxt Files SDK',
         description: 'Files SDK integration for Nuxt with DevTools.',
-        repository: 'https://github.com/liria24/nuxt-files-sdk',
+        repository: 'https://github.com/liry24/nuxt-files-sdk',
         filesSdk: 'https://files-sdk.dev',
     },
     ui: {
