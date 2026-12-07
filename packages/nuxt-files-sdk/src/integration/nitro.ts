@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { ProviderSlug } from 'files-sdk'
@@ -150,10 +150,18 @@ declare module ${JSON.stringify(moduleName)} {
 }
 `
 
+const configTypeImport = (configPath: string, typesDir?: string): string => {
+    const stripped = configPath.replace(/\.[cm]?ts$/u, '')
+    if (!typesDir) return normalizePath(stripped)
+    const rel = normalizePath(relative(typesDir, stripped))
+    return rel.startsWith('.') ? rel : `./${rel}`
+}
+
 export const storageTypes = (
     configPath: string,
     nitroMajor: number,
-): string => `import type config from ${JSON.stringify(configPath)}
+    typesDir?: string,
+): string => `import type config from ${JSON.stringify(configTypeImport(configPath, typesDir))}
 import type { SingleStorage, StorageRegistry } from 'nuxt-files-sdk/runtime'
 
 declare module 'nuxt-files-sdk/runtime' {
@@ -223,7 +231,7 @@ export const setupNitroFilesIntegration = async (
     const routePaths = routes.map((_, index) => generated(`gateway-${index}${mode}.mjs`))
     const writeTypes = async (): Promise<void> => {
         await mkdir(directory, { recursive: true })
-        await writeFile(typesPath, storageTypes(configPath, major))
+        await writeFile(typesPath, storageTypes(configPath, major, dirname(typesPath)))
         await writeFile(
             resolve(directory, 'tsconfig.json'),
             JSON.stringify({ compilerOptions: { paths: sdkTypePaths(sdk) }, include: [typesPath] }, null, 2),
@@ -273,15 +281,18 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
         ;(tsConfig.include ??= []).push(typesPath)
         Object.assign(((tsConfig.compilerOptions ??= {}).paths ??= {}), sdkTypePaths(sdk))
     })
-    nitro.unimport?.getInternalContext().addons.push({
-        name: 'nuxt-files-sdk-jsdoc',
-        declaration: (declarations) =>
-            declarations.replace(
-                /^([ \t]*)const (defineFilesConfig|useServerFiles|syncFiles|transferFiles): typeof .*\.\2$/gmu,
-                (_, indent: string, name: string) =>
-                    `${name === 'useServerFiles' ? `${indent}/** Return the project's Files client, including its configured plugin extensions. */\n` : ''}${indent}const ${name}: typeof import('nuxt-files-sdk/${name === 'defineFilesConfig' ? 'config' : 'runtime'}').${name}`,
-            ),
-    })
+    const addons = nitro.unimport?.getInternalContext().addons
+    if (addons && !addons.some((addon) => addon.name === 'nuxt-files-sdk-jsdoc')) {
+        addons.push({
+            name: 'nuxt-files-sdk-jsdoc',
+            declaration: (declarations) =>
+                declarations.replace(
+                    /^([ \t]*)const (defineFilesConfig|useServerFiles|syncFiles|transferFiles): typeof .*\.\2\r?$/gmu,
+                    (_, indent: string, name: string) =>
+                        `${name === 'useServerFiles' ? `${indent}/** Return the project's Files client, including its configured plugin extensions. */\n` : ''}${indent}const ${name}: typeof import('nuxt-files-sdk/${name === 'defineFilesConfig' ? 'config' : 'runtime'}').${name}`,
+                ),
+        })
+    }
     // Bundle the integration and selected native SDK entries, including installed consumers.
     // Development also externalizes local .mjs files unless explicitly inlined.
     const inline = ((nitro.options.externals ??= {}).inline ??= [])
@@ -294,7 +305,7 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
     for (const [index, route] of routes.entries()) {
         ;(nitro.options.handlers ??= []).push({ route: route.path, handler: routePaths[index]! })
     }
-    nitro.options.plugins.push(pluginPath)
+    ;(nitro.options.plugins ??= []).push(pluginPath)
     return true
 }
 
