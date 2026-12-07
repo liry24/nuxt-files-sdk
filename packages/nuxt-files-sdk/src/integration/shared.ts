@@ -249,7 +249,7 @@ const inputHashes = ${JSON.stringify(options.inputHashes)}`
         : ''
     return `import config from ${JSON.stringify(options.resolved)}
 import { createFilesRouter } from '#files-sdk/api'
-import { resolveGatewaySecret } from ${JSON.stringify(runtimeFile('../runtime/gateway-secret.js'))}
+import { resolveGatewaySecret } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
 ${imports}
 ${development}
 const route = config.routes[${options.index}]
