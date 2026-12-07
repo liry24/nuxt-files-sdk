@@ -185,3 +185,23 @@ test.each([
     expect(selected).toContain("adapter: 'memory'")
     expect(selected).not.toContain('inactive')
 })
+
+test('rejects spread and dynamic keys inside $env while resolving static template keys', () => {
+    const withStaticTemplate =
+        "export default { storage: { adapter: 'memory' }, $env: { [`staging`]: { storage: { prefix: 'staging' } }, [`preview`]: { storage: { prefix: 'PREVIEW_SECRET' } } } }"
+    const selected = pruneFilesConfigSource(withStaticTemplate, 'files.config.ts', ['staging'])
+    expect(selected).toContain("prefix: 'staging'")
+    expect(selected).not.toContain('PREVIEW_SECRET')
+
+    const withSpread =
+        "const shared = { staging: { storage: { prefix: 'staging' } } }\nexport default { storage: { adapter: 'memory' }, $env: { ...shared } }"
+    expect(() => pruneFilesConfigSource(withSpread, 'files.config.ts', ['staging'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+
+    const withDynamicKey =
+        "const envName = 'staging'\nexport default { storage: { adapter: 'memory' }, $env: { [envName]: { storage: { prefix: 'staging' } } } }"
+    expect(() => pruneFilesConfigSource(withDynamicKey, 'files.config.ts', ['staging'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
