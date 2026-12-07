@@ -140,6 +140,26 @@ test('Nuxt generates one shared lazy registry graph without Nitro startup initia
     hooks.get('nitro:config')!(config)
     expect(config.plugins).toEqual([])
     expect(config.alias?.['nuxt-files-sdk/runtime']).toBe(nuxt.options.alias['nuxt-files-sdk/runtime'])
+    const clientConfig: {
+        plugins: Array<{
+            applyToEnvironment?: (environment: { name: string }) => boolean
+            resolveId?: (
+                this: { environment?: { name?: string } },
+                source: string,
+                importer?: string,
+                options?: { ssr?: boolean },
+            ) => unknown
+        }>
+    } = { plugins: [] }
+    hooks.get('vite:extendConfig')!(clientConfig, { isClient: true })
+    const guard = clientConfig.plugins[0]!
+    expect(guard.applyToEnvironment?.({ name: 'client' })).toBe(true)
+    expect(guard.applyToEnvironment?.({ name: 'nitro' })).toBe(false)
+    expect(() => guard.resolveId?.call({ environment: { name: 'client' } }, 'nuxt-files-sdk/runtime')).toThrow(
+        'server-only',
+    )
+    expect(guard.resolveId?.call({ environment: { name: 'nitro' } }, 'nuxt-files-sdk/runtime')).toBeNull()
+    expect(guard.resolveId?.call({}, 'nuxt-files-sdk/runtime', undefined, { ssr: true })).toBeNull()
 })
 
 test.each([0, 2, 3])('development server %s wires only the native Nitro 2 shutdown guard', async (major) => {
