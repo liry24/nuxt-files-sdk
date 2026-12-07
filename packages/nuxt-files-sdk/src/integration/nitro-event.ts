@@ -3,10 +3,18 @@ import type { RequestEvent } from '@nuxt/schema'
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
 
 /** Adapt standalone Nitro only. Nuxt handlers already receive its public RequestEvent. */
-export const nitroRequestEvent = (req: Request, context: RequestEvent['context']): RequestEvent => ({
+const requestUrl = (url: string): URL => {
+    try {
+        return new URL(url)
+    } catch {
+        return new URL(url, 'http://localhost')
+    }
+}
+
+export const nitroRequestEvent = (req: Request, context?: RequestEvent['context']): RequestEvent => ({
     req,
-    url: new URL(req.url),
-    context,
+    url: requestUrl(req.url),
+    context: context ?? {},
     res: { headers: new Headers() },
 })
 

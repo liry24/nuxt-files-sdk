@@ -51,3 +51,10 @@ test('nitroResponse preserves original Set-Cookie headers and handles null-body 
     expect(noContent.status).toBe(204)
     expect(noContent.body).toBeNull()
 })
+
+test('nitroRequestEvent defaults missing context and handles relative request URLs', () => {
+    const event = nitroRequestEvent({ url: '/gateway?cursor=1' } as Request)
+    expect(event.context).toEqual({})
+    expect(event.url.pathname).toBe('/gateway')
+    expect(event.url.searchParams.get('cursor')).toBe('1')
+})
