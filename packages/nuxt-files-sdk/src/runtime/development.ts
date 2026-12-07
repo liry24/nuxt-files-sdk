@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
+
+interface CachedFileHash {
+    mtimeNs: bigint
+    ctimeNs: bigint
+    size: bigint
+    hash: string
+}
+
+const maxHashCacheEntries = 256
+const hashCache = new Map<string, CachedFileHash>()
 
 const isUnsupportedFsError = (error: unknown): boolean => {
     if (!error || typeof error !== 'object') return false
@@ -11,8 +21,25 @@ const isUnsupportedFsError = (error: unknown): boolean => {
 
 export const fileHash = (path: string): string => {
     try {
-        return createHash('sha256').update(readFileSync(path)).digest('hex')
+        const stats = statSync(path, { bigint: true })
+        const cached = hashCache.get(path)
+        if (
+            cached &&
+            cached.mtimeNs === stats.mtimeNs &&
+            cached.ctimeNs === stats.ctimeNs &&
+            cached.size === stats.size
+        ) {
+            return cached.hash
+        }
+        const hash = createHash('sha256').update(readFileSync(path)).digest('hex')
+        if (hashCache.size >= maxHashCacheEntries && !hashCache.has(path)) {
+            const oldest = hashCache.keys().next().value
+            if (oldest !== undefined) hashCache.delete(oldest)
+        }
+        hashCache.set(path, { mtimeNs: stats.mtimeNs, ctimeNs: stats.ctimeNs, size: stats.size, hash })
+        return hash
     } catch (error) {
+        hashCache.delete(path)
         return isUnsupportedFsError(error) ? 'unsupported' : 'unavailable'
     }
 }
@@ -21,7 +48,6 @@ export const fileHash = (path: string): string => {
 export const developmentConfigCurrent = (files: Record<string, string>): boolean => {
     const entries = Object.entries(files)
     if (entries.length === 0) return false
-    // ponytail: hash the small config graph per dev request; use worker invalidation if this becomes costly.
     return entries.every(([path, hash]) => {
         if (hash === 'unavailable') return false
         const current = fileHash(path)
