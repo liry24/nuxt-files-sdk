@@ -15,8 +15,10 @@ export const diagnostics = /* @__PURE__ */ defineDiagnostics({
             fix: "Set storage with defineFilesConfig({ storage: { adapter: 'fs', config: { root: '.data/files' } } }).",
         },
         NUXT_FILES_CONFIG_SOURCE: {
-            why: ({ reason }: { reason: string }) => reason,
-            fix: 'Default-export a static object literal from files.config.ts, optionally wrapped in defineFilesConfig().',
+            why: ({ reason }: { reason: string; fix?: string | undefined }) => reason,
+            fix: ({ fix }: { reason: string; fix?: string | undefined }) =>
+                fix ??
+                'Default-export a static object literal from files.config.ts, optionally wrapped in defineFilesConfig().',
         },
         NUXT_FILES_CONFIG_CHANGED: {
             why: 'Files configuration changed during preparation.',
@@ -45,7 +47,9 @@ export const diagnostics = /* @__PURE__ */ defineDiagnostics({
         NUXT_FILES_DEPENDENCIES: {
             why: ({ details }: { details: string; command?: string | undefined }) =>
                 `Confirmed dependency problems:\n${details}`,
-            fix: ({ command }: { details: string; command?: string | undefined }) => command ?? '',
+            fix: ({ command }: { details: string; command?: string | undefined }) =>
+                command ||
+                'Install missing optional dependencies or check package exports, aliases, and peer dependency ranges.',
         },
         NUXT_FILES_SDK_RESOLUTION: {
             why: 'The owned Files SDK dependency could not be resolved.',
