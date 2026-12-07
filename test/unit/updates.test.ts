@@ -83,3 +83,17 @@ test('closed watchers do not register helpers discovered by an unfinished prepar
         watcher.close()
     }
 })
+
+test('watchFiles immediately schedules a refresh when a file changed since initialHashes', async () => {
+    const directory = await mkdtemp(resolve(tmpdir(), 'files-watch-toctou-'))
+    const file = resolve(directory, 'files.config.ts')
+    await writeFile(file, 'export default { storage: { adapter: "memory" } }')
+    const changed = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const watcher = watchFiles([file], changed, () => {}, { [file]: 'stale-hash' })
+    try {
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+    } finally {
+        watcher.close()
+        await rm(directory, { recursive: true, force: true })
+    }
+})

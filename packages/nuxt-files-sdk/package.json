@@ -84,6 +84,7 @@
         "@googleapis/drive": "^20.0.0 || ^21.0.0 || ^22.0.0 || ^25.0.0 || ^26.0.0 || ^27.0.0",
         "@microsoft/microsoft-graph-client": "^3.0.7",
         "@netlify/blobs": "^10.7.4 || ^11.0.0",
+        "@nuxt/devtools-kit": "^3.0.0 || ^4.0.0",
         "@opentelemetry/api": "^1.9.0",
         "@supabase/storage-js": "^2.105.4",
         "@vercel/blob": "^2.4.0",
@@ -95,6 +96,7 @@
         "dropbox": "^10.34.0",
         "firebase-admin": "^14.1.0",
         "google-auth-library": "^10.0.0 || ^11.0.0",
+        "h3": "^1.15.0 || ^2.0.0-0",
         "node-appwrite": "^26.0.0 || ^27.0.0 || ^28.0.0 || ^29.0.0 || ^30.0.0 || ^31.0.0 || ^32.0.0",
         "pocketbase": "^0.27.0 || ^0.28.0 || ^0.29.0",
         "ssh2-sftp-client": "^12.1.1",
@@ -136,6 +138,9 @@
         "@netlify/blobs": {
             "optional": true
         },
+        "@nuxt/devtools-kit": {
+            "optional": true
+        },
         "@opentelemetry/api": {
             "optional": true
         },
@@ -167,6 +172,9 @@
             "optional": true
         },
         "google-auth-library": {
+            "optional": true
+        },
+        "h3": {
             "optional": true
         },
         "node-appwrite": {

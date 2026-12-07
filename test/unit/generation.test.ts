@@ -10,6 +10,7 @@ import { gatewayRoutes, providerCode, selectedAdapters } from '../../packages/nu
 import {
     optionalAwsSdkDependencies,
     setupNitroFilesIntegration,
+    storageTypes,
     type NitroIntegration,
 } from '../../packages/nuxt-files-sdk/src/integration/nitro'
 import { developmentConfigCurrent } from '../../packages/nuxt-files-sdk/src/runtime/development'
@@ -323,4 +324,17 @@ describe('provider generation', () => {
             await hook.mock.calls.find(([name]) => name === 'close')?.[1]({})
         }
     })
+})
+
+test('storageTypes emits relative extensionless paths when typesDir is provided', () => {
+    const output = storageTypes('/project/files.config.ts', 3, '/project/.nitro/nuxt-files-sdk')
+    expect(output).toContain('import type config from "../../files.config"')
+    expect(output).not.toContain('.ts"')
+})
+
+test('treats all cloudflare presets consistently for optional AWS shimming', () => {
+    for (const preset of ['cloudflare', 'cloudflare_module', 'cloudflare_pages', 'cloudflare-module']) {
+        const missing = optionalAwsSdkDependencies(['r2'], { nitroMajor: 2, preset, resolvable: () => false })
+        expect(missing).toContain('@aws-sdk/client-s3')
+    }
 })

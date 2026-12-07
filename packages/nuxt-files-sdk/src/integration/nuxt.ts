@@ -1,3 +1,5 @@
+import { dirname, resolve } from 'node:path'
+
 import {
     addServerHandler,
     addTemplate,
@@ -30,17 +32,20 @@ import { withFilesTask } from './terminal'
 /** Supply the module's configuration helper without evaluating any runtime resolver. */
 const injectConfigImports = async (source: string, filename?: string): Promise<{ code: string }> => {
     const body = parseSync(filename ?? 'files.config.ts', source, { lang: 'ts' }).program.body
-    const declared = body.some((node) =>
+    const declaresHelper = (node: (typeof body)[number]): boolean =>
         node.type === 'ImportDeclaration'
             ? node.specifiers.some((specifier) => specifier.local.name === 'defineFilesConfig')
             : node.type === 'FunctionDeclaration'
               ? node.id?.name === 'defineFilesConfig'
-              : node.type === 'VariableDeclaration' &&
-                node.declarations.some(
-                    (declaration) =>
-                        declaration.id.type === 'Identifier' && declaration.id.name === 'defineFilesConfig',
-                ),
-    )
+              : node.type === 'VariableDeclaration'
+                ? node.declarations.some(
+                      (declaration) =>
+                          declaration.id.type === 'Identifier' && declaration.id.name === 'defineFilesConfig',
+                  )
+                : node.type === 'ExportNamedDeclaration' && node.declaration
+                  ? declaresHelper(node.declaration)
+                  : false
+    const declared = body.some(declaresHelper)
     return {
         code: declared
             ? source
@@ -48,8 +53,11 @@ const injectConfigImports = async (source: string, filename?: string): Promise<{
     }
 }
 
-const template = (filename: string, contents: string): string =>
-    normalizePath(addTemplate({ filename, write: true, getContents: () => contents }).dst)
+const template = (filename: string, contents: string | (() => string)): string =>
+    normalizePath(
+        addTemplate({ filename, write: true, getContents: typeof contents === 'function' ? contents : () => contents })
+            .dst,
+    )
 
 export interface NuxtFilesIntegrationOptions {
     configPath: string
@@ -68,8 +76,15 @@ export const setupNuxtFilesIntegration = async (
     nuxt.options.alias = registerSdkAliases(nuxt.options.alias, sdk, ['browser', 'import'])
     // Nitro gives its server-only aliases precedence over general Nuxt aliases.
     const preparationAliases = () => {
-        const native = nuxt.options.nitro
-        const aliases = 'alias' in native && native.alias && typeof native.alias === 'object' ? native.alias : {}
+        const native: unknown = nuxt.options.nitro
+        const aliases =
+            native &&
+            typeof native === 'object' &&
+            'alias' in native &&
+            native.alias &&
+            typeof native.alias === 'object'
+                ? native.alias
+                : {}
         return registerSdkAliases(
             {
                 ...nuxt.options.alias,
@@ -97,7 +112,7 @@ export const setupNuxtFilesIntegration = async (
               : undefined
         logger.warn(formatDiagnostic(codes.NUXT_FILES_DEPENDENCIES({ details: issues.message, command: fix })))
     }
-    const environments = nuxt.options.nitro.static
+    const environments = nuxt.options.nitro?.static
         ? ['production', 'prerender']
         : [nuxt.options.envName || (nuxt.options.dev ? 'development' : 'production')]
     const integration = await prepareFilesIntegration({
@@ -123,28 +138,42 @@ export const setupNuxtFilesIntegration = async (
 
     // This observes native development shutdown; Registry initialization stays in generated runtime imports.
     if (nuxt.options.dev && major === 2) nuxt.hook('nitro:init', stopNitroDevReloadOnClose)
+    const searchRoots = [nuxt.options.rootDir, ...(nuxt.options.workspaceDir ? [nuxt.options.workspaceDir] : [])]
     let awsShims: string[] = []
     if (major === 2 && usesAwsSdk(prepared.adapters)) {
         nuxt.hook('nitro:init', (nitro) => {
-            awsShims = wireNuxtNitroAwsOptions(nitro, { sdk, adapters: prepared.adapters, nitroMajor: major })
+            awsShims = wireNuxtNitroAwsOptions(nitro, {
+                sdk,
+                adapters: prepared.adapters,
+                nitroMajor: major,
+                searchRoots,
+            })
         })
     }
+    const nitroOptions: unknown = nuxt.options.nitro
     const preset =
-        'preset' in nuxt.options.nitro && typeof nuxt.options.nitro.preset === 'string'
-            ? nuxt.options.nitro.preset
+        nitroOptions &&
+        typeof nitroOptions === 'object' &&
+        'preset' in nitroOptions &&
+        typeof nitroOptions.preset === 'string'
+            ? nitroOptions.preset
             : undefined
-    const diagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases())
+    let latestDiagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
     // Report its requirements only after that resolution and compatibility alias registration.
-    if (!major) await report(diagnostics, previous)
+    if (!major) await report(latestDiagnostics, previous)
     else if (requirements(preset).length) {
         nuxt.hook('nitro:init', async (value) => {
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const native = value as { options: { preset: string; alias: Record<string, string> } }
-            await report(
-                diagnoseDependencies(sdk, requirements(native.options.preset), native.options.alias, awsShims),
-                previous,
+            latestDiagnostics = diagnoseDependencies(
+                sdk,
+                requirements(native.options.preset),
+                native.options.alias,
+                awsShims,
+                searchRoots,
             )
+            await report(latestDiagnostics, previous)
         })
     }
 
@@ -159,7 +188,7 @@ export const setupNuxtFilesIntegration = async (
               : ''
     const registry = template(
         `nuxt-files-sdk/registry${mode}.mjs`,
-        `import config from ${JSON.stringify(resolved)}
+        () => `import config from ${JSON.stringify(resolved)}
 ${prepared.providers.imports}
 import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
 ${hooksImport}
@@ -167,7 +196,7 @@ ${hooksImport}
 export const registry = configureFiles(config, ${registryOptionsSource({
             providers: prepared.providers,
             environment: prepared.environment,
-            dependencies: nuxt.options.dev ? diagnostics : undefined,
+            dependencies: nuxt.options.dev ? latestDiagnostics : undefined,
             callHook:
                 major === 2 ? 'useNitroApp().hooks.callHook' : major === 3 ? 'useNitroHooks().callHook' : undefined,
         })})
@@ -187,6 +216,31 @@ export const transferFiles = (source, destination, options) => transfer(files(so
     )
     nuxt.options.alias['nuxt-files-sdk/runtime'] = runtime
     nuxt.options.alias['#nuxt-files-sdk/registry'] = registry
+    nuxt.hook('vite:extendConfig', (config, { isClient }) => {
+        if (!isClient) return
+        const blocked = new Set(['nuxt-files-sdk/runtime', '#nuxt-files-sdk/registry', runtime, registry, selected])
+        config.plugins?.push({
+            name: 'nuxt-files-sdk-block-server-runtime-in-client',
+            enforce: 'pre',
+            applyToEnvironment: (environment: { name: string }) => environment.name === 'client',
+            resolveId(
+                this: { environment?: { name?: string } },
+                source: string,
+                _importer?: string,
+                resolveOptions?: { ssr?: boolean | undefined },
+            ) {
+                if (resolveOptions?.ssr || (this.environment?.name && this.environment.name !== 'client')) {
+                    return null
+                }
+                if (blocked.has(normalizePath(source))) {
+                    throw new Error(
+                        `[nuxt-files-sdk] "${source}" is server-only and cannot be imported in client bundles.`,
+                    )
+                }
+                return null
+            },
+        })
+    })
     nuxt.hook('nitro:config', (config) =>
         wireNuxtNitroOptions(config, {
             sdk,
@@ -204,7 +258,11 @@ export const transferFiles = (source, destination, options) => transfer(files(so
         {
             filename: 'nuxt-files-sdk/storage-registry.d.ts',
             getContents: () =>
-                storageTypes(configPath, major) +
+                storageTypes(
+                    configPath,
+                    major,
+                    dirname(resolve(nuxt.options.buildDir, 'nuxt-files-sdk/storage-registry.d.ts')),
+                ) +
                 `
 declare global {
   /** Return the project's Files client, including its configured plugin extensions. */

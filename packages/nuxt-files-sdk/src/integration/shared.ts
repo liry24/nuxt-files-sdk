@@ -61,6 +61,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const inputHashes = Object.fromEntries(graph.files.map((path) => [path, fileHash(path)]))
     const previous = dependencySession(options.rootDir)
     let watcher: ReturnType<typeof watchFiles> | undefined
+    let restarting = false
     const prepare = async () => {
         let unconfigured = false
         const result = await prepareFilesConfig({
@@ -89,7 +90,11 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     } catch (error) {
         try {
             const requirements = graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath))
-            await options.reportDependencies(diagnoseDependencies(sdk, requirements, options.aliases()), previous)
+            const searchRoots = [options.rootDir, ...(options.workspaceDir ? [options.workspaceDir] : [])]
+            await options.reportDependencies(
+                diagnoseDependencies(sdk, requirements, options.aliases(), [], searchRoots),
+                previous,
+            )
         } catch {
             /* Supplementary advice must not replace the original configuration error. */
         }
@@ -108,9 +113,15 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
             ],
             async () => {
                 watcher?.add(configSources(configPath, options.aliases()).files)
+                if (restarting) return
                 // Keep the current watcher alive while invalid config is being repaired.
                 await task('Updating Files configuration', prepare)
-                await options.restart()
+                restarting = true
+                try {
+                    await options.restart()
+                } finally {
+                    restarting = false
+                }
             },
             (error) =>
                 warn(
@@ -120,6 +131,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
                           ? error.message
                           : String(error),
                 ),
+            inputHashes,
         )
         options.onClose(() => watcher?.close())
     }
@@ -142,7 +154,15 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     // An installed or replaced dependency re-runs preparation and its diagnostics.
     watcher?.add(
         requirements().flatMap(({ dependency, conditions }) => {
-            const result = resolvePackage(dependency, pathToFileURL(sdk.manifestPath), conditions)
+            const searchRoots = [options.rootDir, ...(options.workspaceDir ? [options.workspaceDir] : [])]
+            const result = resolvePackage(
+                dependency,
+                [
+                    pathToFileURL(sdk.manifestPath),
+                    ...searchRoots.map((root) => pathToFileURL(resolve(root, 'package.json'))),
+                ],
+                conditions,
+            )
             return result.status === 'missing' ? [] : [result.package.manifestPath]
         }),
     )

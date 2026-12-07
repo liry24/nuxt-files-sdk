@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { ProviderSlug } from 'files-sdk'
@@ -7,6 +7,7 @@ import { getProvider } from 'files-sdk/providers'
 import { formatDiagnostic } from 'nostics'
 
 import { diagnostics as codes } from '../diagnostics'
+import { deploymentTarget } from './dependencies'
 import { dependencyIssues, diagnoseDependencies, type DependencyDiagnostic } from './diagnostics'
 import { registerSdkAliases, resolveOwnedSdk, resolvePackage, sdkTypePaths } from './resolve'
 import {
@@ -72,7 +73,6 @@ const AWS_CORE_DEPENDENCIES = [
 ] as const
 const AWS_MULTIPART_DEPENDENCY = '@aws-sdk/lib-storage'
 const FETCH_CAPABLE_S3_ADAPTERS = new Set<ProviderSlug>(['minio', 'r2', 'rustfs'])
-const WORKERD_PRESETS = new Set(['cloudflare-module', 'cloudflare-durable', 'cloudflare-pages'])
 
 const awsAdapters = (adapters: ProviderSlug[]): ProviderSlug[] =>
     adapters.filter((adapter) => getProvider(adapter)?.peerDeps.includes('@aws-sdk/client-s3'))
@@ -84,7 +84,7 @@ export const optionalAwsSdkDependencies = (
     adapters: ProviderSlug[],
     options: { nitroMajor: number; preset?: string | undefined; resolvable: (dependency: string) => boolean },
 ): string[] => {
-    if (options.nitroMajor >= 3 || !options.preset || !WORKERD_PRESETS.has(options.preset)) return []
+    if (options.nitroMajor >= 3 || deploymentTarget(options.preset) !== 'workerd') return []
     const s3Adapters = awsAdapters(adapters)
     if (s3Adapters.length === 0) return []
     const optional = s3Adapters.every((adapter) => FETCH_CAPABLE_S3_ADAPTERS.has(adapter))
@@ -103,7 +103,12 @@ const awsVirtualId = (dependency: string): string =>
 /** Alias missing optional AWS engines to throwing virtual modules on Nitro 2 workerd presets. */
 export const wireNuxtNitroAwsOptions = (
     value: unknown,
-    options: { sdk: ReturnType<typeof resolveOwnedSdk>; adapters: ProviderSlug[]; nitroMajor: number },
+    options: {
+        sdk: ReturnType<typeof resolveOwnedSdk>
+        adapters: ProviderSlug[]
+        nitroMajor: number
+        searchRoots?: readonly string[] | undefined
+    },
 ): string[] => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const nitro = value as Pick<NitroIntegration, 'options'>
@@ -120,7 +125,10 @@ export const wireNuxtNitroAwsOptions = (
         preset: nitro.options.preset,
         resolvable: (dependency) =>
             Object.hasOwn(aliases, dependency) ||
-            resolvePackage(dependency, pathToFileURL(options.sdk.manifestPath)).status === 'resolved',
+            resolvePackage(dependency, [
+                pathToFileURL(options.sdk.manifestPath),
+                ...(options.searchRoots ?? []).map((root) => pathToFileURL(resolve(root, 'package.json'))),
+            ]).status === 'resolved',
     })
     for (const dependency of missing) {
         const id = awsVirtualId(dependency)
@@ -142,10 +150,18 @@ declare module ${JSON.stringify(moduleName)} {
 }
 `
 
+const configTypeImport = (configPath: string, typesDir?: string): string => {
+    const stripped = configPath.replace(/\.[cm]?ts$/u, '')
+    if (!typesDir) return normalizePath(stripped)
+    const rel = normalizePath(relative(typesDir, stripped))
+    return rel.startsWith('.') ? rel : `./${rel}`
+}
+
 export const storageTypes = (
     configPath: string,
     nitroMajor: number,
-): string => `import type config from ${JSON.stringify(configPath)}
+    typesDir?: string,
+): string => `import type config from ${JSON.stringify(configTypeImport(configPath, typesDir))}
 import type { SingleStorage, StorageRegistry } from 'nuxt-files-sdk/runtime'
 
 declare module 'nuxt-files-sdk/runtime' {
@@ -189,8 +205,20 @@ export const setupNitroFilesIntegration = async (
     if (!integration) return false
     const { prepared, inputHashes, requirements, previous } = integration
     const { routes, providers, environment } = prepared
-    const awsShims = wireNuxtNitroAwsOptions(nitro, { sdk, adapters: prepared.adapters, nitroMajor: major })
-    const dependencies = diagnoseDependencies(sdk, requirements(nitro.options.preset), nitro.options.alias, awsShims)
+    const searchRoots = [nitro.options.rootDir, ...(nitro.options.workspaceDir ? [nitro.options.workspaceDir] : [])]
+    const awsShims = wireNuxtNitroAwsOptions(nitro, {
+        sdk,
+        adapters: prepared.adapters,
+        nitroMajor: major,
+        searchRoots,
+    })
+    const dependencies = diagnoseDependencies(
+        sdk,
+        requirements(nitro.options.preset),
+        nitro.options.alias,
+        awsShims,
+        searchRoots,
+    )
     report(dependencies, previous)
 
     const directory = resolve(nitro.options.rootDir, nitro.options.buildDir, 'nuxt-files-sdk')
@@ -203,7 +231,7 @@ export const setupNitroFilesIntegration = async (
     const routePaths = routes.map((_, index) => generated(`gateway-${index}${mode}.mjs`))
     const writeTypes = async (): Promise<void> => {
         await mkdir(directory, { recursive: true })
-        await writeFile(typesPath, storageTypes(configPath, major))
+        await writeFile(typesPath, storageTypes(configPath, major, dirname(typesPath)))
         await writeFile(
             resolve(directory, 'tsconfig.json'),
             JSON.stringify({ compilerOptions: { paths: sdkTypePaths(sdk) }, include: [typesPath] }, null, 2),
@@ -253,15 +281,18 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
         ;(tsConfig.include ??= []).push(typesPath)
         Object.assign(((tsConfig.compilerOptions ??= {}).paths ??= {}), sdkTypePaths(sdk))
     })
-    nitro.unimport?.getInternalContext().addons.push({
-        name: 'nuxt-files-sdk-jsdoc',
-        declaration: (declarations) =>
-            declarations.replace(
-                /^([ \t]*)const (defineFilesConfig|useServerFiles|syncFiles|transferFiles): typeof .*\.\2$/gmu,
-                (_, indent: string, name: string) =>
-                    `${name === 'useServerFiles' ? `${indent}/** Return the project's Files client, including its configured plugin extensions. */\n` : ''}${indent}const ${name}: typeof import('nuxt-files-sdk/${name === 'defineFilesConfig' ? 'config' : 'runtime'}').${name}`,
-            ),
-    })
+    const addons = nitro.unimport?.getInternalContext().addons
+    if (addons && !addons.some((addon) => addon.name === 'nuxt-files-sdk-jsdoc')) {
+        addons.push({
+            name: 'nuxt-files-sdk-jsdoc',
+            declaration: (declarations) =>
+                declarations.replace(
+                    /^([ \t]*)const (defineFilesConfig|useServerFiles|syncFiles|transferFiles): typeof .*\.\2\r?$/gmu,
+                    (_, indent: string, name: string) =>
+                        `${name === 'useServerFiles' ? `${indent}/** Return the project's Files client, including its configured plugin extensions. */\n` : ''}${indent}const ${name}: typeof import('nuxt-files-sdk/${name === 'defineFilesConfig' ? 'config' : 'runtime'}').${name}`,
+                ),
+        })
+    }
     // Bundle the integration and selected native SDK entries, including installed consumers.
     // Development also externalizes local .mjs files unless explicitly inlined.
     const inline = ((nitro.options.externals ??= {}).inline ??= [])
@@ -274,14 +305,19 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
     for (const [index, route] of routes.entries()) {
         ;(nitro.options.handlers ??= []).push({ route: route.path, handler: routePaths[index]! })
     }
-    nitro.options.plugins.push(pluginPath)
+    ;(nitro.options.plugins ??= []).push(pluginPath)
     return true
 }
 
 /** Compile selected TypeScript outside node_modules and resolve its imports from the original config. */
+const comparePath = (path: string) => {
+    const normalized = normalizePath(path)
+    return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
 export const selectedSourcePlugin = (options: { selected: string; source: string; configPath: string }) => {
-    const selected = normalizePath(options.selected)
-    const id = `nuxt-files-sdk:${basename(selected)}`
+    const selected = comparePath(options.selected)
+    const id = `nuxt-files-sdk:${basename(normalizePath(options.selected))}`
     return {
         name: 'nuxt-files-sdk-selected-source',
         resolveId(
@@ -291,7 +327,7 @@ export const selectedSourcePlugin = (options: { selected: string; source: string
             source: string,
             importer?: string,
         ) {
-            if (normalizePath(source) === selected) return id
+            if (comparePath(source) === selected) return id
             if (importer === id) return this.resolve(source, options.configPath, { skipSelf: true })
             return null
         },

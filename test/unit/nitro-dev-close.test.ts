@@ -31,3 +31,19 @@ test('an unavailable native development hook surface creates no replacement hook
     for (const value of [undefined, {}, { hooks: { hook } }]) stopNitroDevReloadOnClose(value)
     expect(hook).not.toHaveBeenCalled()
 })
+
+test('removes every dev:reload hook even when removeHook mutates the callbacks array in place', async () => {
+    const callbacks: (() => void)[] = [vi.fn<() => void>(), vi.fn<() => void>(), vi.fn<() => void>()]
+    const close: (() => unknown)[] = []
+    const hooks = {
+        hook: (_name: 'close', callback: () => unknown) => close.push(callback),
+        callHookWith: (caller: (list: (() => void)[]) => unknown, _name: 'dev:reload') => caller(callbacks),
+        removeHook: (_name: 'dev:reload', callback: () => void) => {
+            const index = callbacks.indexOf(callback)
+            if (index >= 0) callbacks.splice(index, 1)
+        },
+    }
+    stopNitroDevReloadOnClose({ hooks })
+    for (const callback of close) await callback()
+    expect(callbacks).toEqual([])
+})

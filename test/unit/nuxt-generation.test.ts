@@ -140,6 +140,26 @@ test('Nuxt generates one shared lazy registry graph without Nitro startup initia
     hooks.get('nitro:config')!(config)
     expect(config.plugins).toEqual([])
     expect(config.alias?.['nuxt-files-sdk/runtime']).toBe(nuxt.options.alias['nuxt-files-sdk/runtime'])
+    const clientConfig: {
+        plugins: Array<{
+            applyToEnvironment?: (environment: { name: string }) => boolean
+            resolveId?: (
+                this: { environment?: { name?: string } },
+                source: string,
+                importer?: string,
+                options?: { ssr?: boolean },
+            ) => unknown
+        }>
+    } = { plugins: [] }
+    hooks.get('vite:extendConfig')!(clientConfig, { isClient: true })
+    const guard = clientConfig.plugins[0]!
+    expect(guard.applyToEnvironment?.({ name: 'client' })).toBe(true)
+    expect(guard.applyToEnvironment?.({ name: 'nitro' })).toBe(false)
+    expect(() => guard.resolveId?.call({ environment: { name: 'client' } }, 'nuxt-files-sdk/runtime')).toThrow(
+        'server-only',
+    )
+    expect(guard.resolveId?.call({ environment: { name: 'nitro' } }, 'nuxt-files-sdk/runtime')).toBeNull()
+    expect(guard.resolveId?.call({}, 'nuxt-files-sdk/runtime', undefined, { ssr: true })).toBeNull()
 })
 
 test.each([0, 2, 3])('development server %s wires only the native Nitro 2 shutdown guard', async (major) => {
@@ -300,4 +320,25 @@ test('Gateway secret resolution stays in runtime source', async () => {
         if (old === undefined) delete process.env.FILES_API_SECRET
         else process.env.FILES_API_SECRET = old
     }
+})
+
+test('registry.dev.mjs reflects dependency diagnostics updated during nitro:init', async () => {
+    const { hooks } = await setup("export default { storage: { adapter: 'r2', config: {} } }", 2, true)
+    await hooks.get('nitro:init')!({
+        options: {
+            preset: 'node-server',
+            alias: { '@aws-sdk/client-s3': '/consumer/custom-client.mjs' },
+            virtual: {},
+        },
+    })
+    const registry = await kit.templates.get('nuxt-files-sdk/registry.dev.mjs')!.getContents()
+    expect(registry).toContain('"@aws-sdk/client-s3"')
+    expect(registry).toContain('"status":"unknown"')
+})
+
+test('does not inject duplicate defineFilesConfig import when exported locally', async () => {
+    const { active } = await setup(
+        "export const defineFilesConfig = <T>(value: T) => value\nexport default defineFilesConfig({ storage: { adapter: 'memory' } })",
+    )
+    expect(active).toBe(true)
 })
