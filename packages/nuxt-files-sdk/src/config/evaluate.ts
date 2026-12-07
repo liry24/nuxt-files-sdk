@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs'
-import { extname, isAbsolute, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Jiti, ModuleCache, TransformOptions } from 'jiti'
@@ -65,16 +65,26 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
     const cacheKeys = new Map<string, string>()
     const bridgeId = 'nuxt-files-sdk:config-source-bridge'
     const roots = nativeRoots.map(normalize)
+    const aliasKeys = Object.keys(alias)
+    const canonicalPaths = new Map<string, string>()
+    const canonicalPath = (path: string) => {
+        let resolved = canonicalPaths.get(path)
+        if (resolved === undefined) {
+            resolved = canonical(path)
+            canonicalPaths.set(path, resolved)
+        }
+        return resolved
+    }
     const sourceSpecifier = (id: string) =>
         id.startsWith('.') ||
         isAbsolute(id) ||
         id.startsWith('file:') ||
-        Object.keys(alias).some((key) =>
-            key.endsWith('/') ? id.startsWith(key) : id === key || id.startsWith(`${key}/`),
-        )
-    const sourceFile = (id: string, filename: string) =>
-        sourceSpecifier(id) &&
-        !roots.some((root) => normalize(filename) === root || normalize(filename).startsWith(`${root}/`))
+        aliasKeys.some((key) => (key.endsWith('/') ? id.startsWith(key) : id === key || id.startsWith(`${key}/`)))
+    const sourceFile = (id: string, filename: string) => {
+        if (!sourceSpecifier(id)) return false
+        const normalized = normalize(filename)
+        return !roots.some((root) => normalized === root || normalized.startsWith(`${root}/`))
+    }
 
     const callBridge = (types: SourceTypes, method: string, args: SourceNode[]) =>
         types.callExpression(
@@ -138,7 +148,7 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
         })
 
     function instance(filename: string): Jiti {
-        const key = normalize(filename)
+        const key = normalize(dirname(filename))
         const existing = instances.get(key)
         if (existing) return existing
         const jiti = createJiti(filename, {
@@ -182,7 +192,7 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
     }
 
     function evaluate(filename: string, async: boolean, source?: string): unknown {
-        const key = canonical(filename)
+        const key = canonicalPath(filename)
         if (failures.has(key)) throw failures.get(key)
         if (results.has(key)) return results.get(key)
         if (!async && pending.has(key)) {
@@ -235,8 +245,8 @@ export const createFilesConfigEvaluator = async ({ alias, nativeRoots, onSource 
             onSource?.(filename)
             return jiti.import(id)
         }
-        const originKey = canonical(origin)
-        const targetKey = canonical(filename)
+        const originKey = canonicalPath(origin)
+        const targetKey = canonicalPath(filename)
         const circular = reaches(targetKey, originKey)
         const edges = dependencies.get(originKey) ?? new Set<string>()
         edges.add(targetKey)
