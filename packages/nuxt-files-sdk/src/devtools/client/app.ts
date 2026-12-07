@@ -420,12 +420,17 @@ const renderSnapshot = (): void => {
                 message.append(diagnosticTitle)
                 if (item.hint) message.append(document.createElement('br'), item.hint)
                 if (item.docs) {
-                    const link = document.createElement('a')
-                    link.href = item.docs
-                    link.target = '_blank'
-                    link.rel = 'noreferrer'
-                    link.textContent = 'Troubleshooting'
-                    message.append(document.createElement('br'), link)
+                    try {
+                        const parsedDocs = new URL(item.docs)
+                        if (parsedDocs.protocol === 'https:' || parsedDocs.protocol === 'http:') {
+                            const link = document.createElement('a')
+                            link.href = parsedDocs.href
+                            link.target = '_blank'
+                            link.rel = 'noreferrer'
+                            link.textContent = 'Troubleshooting'
+                            message.append(document.createElement('br'), link)
+                        }
+                    } catch {}
                 }
                 return message
             }),
