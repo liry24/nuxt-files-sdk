@@ -372,3 +372,40 @@ test('getFiles surfaces NUXT_FILES_INVALID_CONFIG after failed initial configure
         else Reflect.set(globalThis, slot, previous)
     }
 })
+
+test('rejects async/non-array storage.plugins and attributes nested resolveAdapter failures to the failing storage', () => {
+    const asyncPluginsRegistry = new FilesRegistry(
+        {
+            storage: {
+                adapter: 'memory',
+                plugins: (async () => []) as never,
+            },
+        },
+        { factories: { memory } },
+    )
+    expect(() => asyncPluginsRegistry.get()).toThrow(expect.objectContaining({ code: 'NUXT_FILES_INVALID_CONFIG' }))
+
+    const nestedFailureRegistry = new FilesRegistry(
+        {
+            storage: {
+                primary: {
+                    adapter: 'memory',
+                    plugins: ({ storage }) => {
+                        storage('backup')
+                        return []
+                    },
+                },
+                backup: {
+                    adapter: () => {
+                        throw new Error('backup boom')
+                    },
+                },
+            },
+        },
+        { factories: { memory } },
+    )
+    expect(() => nestedFailureRegistry.get('primary')).toThrow('backup boom')
+    expect(nestedFailureRegistry.inspect().diagnostics).toEqual([
+        { code: 'NUXT_FILES_ADAPTER_INIT_FAILED', name: 'backup', adapter: 'custom' },
+    ])
+})

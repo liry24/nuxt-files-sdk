@@ -107,6 +107,7 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
     readonly #factories: FilesProviderFactories
     readonly #hooks: FilesRuntimeHooks
     readonly #dependencies: readonly DependencyDiagnostic[]
+    readonly #attributedErrors = new WeakSet<object>()
 
     /** Create a registry without constructing a provider. */
     constructor(
@@ -143,10 +144,13 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             delete entry.diagnostic
             return files
         } catch (error) {
-            entry.diagnostic = {
-                code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
-                ...(entry.name === undefined ? {} : { name: entry.name }),
-                adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+            if (!error || typeof error !== 'object' || !this.#attributedErrors.has(error)) {
+                entry.diagnostic = {
+                    code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
+                    ...(entry.name === undefined ? {} : { name: entry.name }),
+                    adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+                }
+                if (error && typeof error === 'object') this.#attributedErrors.add(error)
             }
             throw error
         } finally {
@@ -190,7 +194,18 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
         try {
             const adapter = this.#createAdapter(entry)
             entry.adapter = adapter
+            delete entry.diagnostic
             return adapter
+        } catch (error) {
+            if (!error || typeof error !== 'object' || !this.#attributedErrors.has(error)) {
+                entry.diagnostic = {
+                    code: 'NUXT_FILES_ADAPTER_INIT_FAILED',
+                    ...(entry.name === undefined ? {} : { name: entry.name }),
+                    adapter: typeof entry.storage.adapter === 'string' ? entry.storage.adapter : 'custom',
+                }
+                if (error && typeof error === 'object') this.#attributedErrors.add(error)
+            }
+            throw error
         } finally {
             entry.adapterInitializing = false
         }
@@ -232,6 +247,12 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             typeof storage.plugins === 'function'
                 ? storage.plugins({ storage: (storageName) => this.resolveAdapter(storageName) })
                 : storage.plugins
+        if (plugins !== undefined && (!Array.isArray(plugins) || 'then' in plugins)) {
+            throw runtimeDiagnostics.NUXT_FILES_INVALID_CONFIG({
+                reason: 'Storage plugins must synchronously return an array.',
+            })
+        }
+        const resolvedPlugins = plugins
         const files = createFiles({
             adapter,
             ...nativeFilesOptions(storage),
@@ -252,9 +273,9 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
                         () => this.#hooks.onRetry?.(event, name),
                     ),
             },
-            ...(plugins ? { plugins } : {}),
+            ...(resolvedPlugins ? { plugins: resolvedPlugins } : {}),
         })
-        if (plugins) entry.pluginNames = plugins.map((plugin) => plugin.name)
+        if (resolvedPlugins) entry.pluginNames = resolvedPlugins.map((plugin) => plugin.name)
         return files
     }
 }
