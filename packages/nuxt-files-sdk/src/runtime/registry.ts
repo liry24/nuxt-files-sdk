@@ -187,12 +187,10 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
     }
 
     #entry(name?: string): RegistryEntry {
-        if (name === undefined && !this.#entries.has(undefined)) {
-            throw runtimeDiagnostics.NUXT_FILES_STORAGE_NAME_REQUIRED()
-        }
         const entry = this.#entries.get(name)
-        if (!entry) throw runtimeDiagnostics.NUXT_FILES_UNKNOWN_STORAGE({ name })
-        return entry
+        if (entry) return entry
+        if (name === undefined) throw runtimeDiagnostics.NUXT_FILES_STORAGE_NAME_REQUIRED()
+        throw runtimeDiagnostics.NUXT_FILES_UNKNOWN_STORAGE({ name })
     }
 
     /** Resolve one selected adapter without constructing its Files client. */
