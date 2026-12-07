@@ -224,3 +224,25 @@ test('rejects root spread and dynamic keys during pruning while pruning static t
         expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
     )
 })
+
+test.each([
+    ['files.config.ts', 'export const config = LITERAL; export default config'],
+    ['files.config.ts', 'const config = LITERAL; export { config as default }'],
+    ['files.config.ts', 'const base = LITERAL; const config = base; export default config'],
+    ['files.config.ts', 'export default (LITERAL)!'],
+    ['files.config.ts', 'export default <const>LITERAL'],
+    ['files.config.cjs', 'module.exports = LITERAL'],
+])('prunes static configuration across export forms and TS wrappers: %s (%s)', (filename, template) => {
+    const literal = "{ storage: { adapter: 'memory' }, $development: { storage: { prefix: 'DEV_SECRET' } } }"
+    const selected = pruneFilesConfigSource(template.replace('LITERAL', literal), filename, ['production'])
+    expect(selected).toContain("adapter: 'memory'")
+    expect(selected).not.toContain('DEV_SECRET')
+})
+
+test('rejects arbitrary call expressions that are not defineFilesConfig', () => {
+    const source =
+        "export default Object.assign({ storage: { adapter: 'memory' } }, { $development: { storage: { prefix: 'DEV_SECRET' } } })"
+    expect(() => pruneFilesConfigSource(source, 'files.config.ts', ['production'])).toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_CONFIG_SOURCE' }),
+    )
+})
