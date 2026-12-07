@@ -15,7 +15,9 @@ const keyOf = (node: ObjectPropertyKind): string | undefined =>
           ? node.key.name
           : node.key.type === 'Literal' && typeof node.key.value === 'string'
             ? node.key.value
-            : undefined
+            : node.key.type === 'TemplateLiteral' && node.key.expressions.length === 0
+              ? (node.key.quasis[0]?.value.cooked ?? undefined)
+              : undefined
 
 /** Remove inactive environment literals before bundling the user config. */
 export const pruneFilesConfigSource = (source: string, configPath: string, environments: readonly string[]): string => {
@@ -51,7 +53,13 @@ export const pruneFilesConfigSource = (source: string, configPath: string, envir
             if (env.type !== 'ObjectExpression')
                 throw diagnostics.NUXT_FILES_CONFIG_SOURCE({ reason: '$env must be an object.' })
             for (const entry of env.properties) {
-                if (!active.has(keyOf(entry) ?? '')) edits.push({ start: entry.start, end: entry.end, text: '...{}' })
+                const name = keyOf(entry)
+                if (name === undefined) {
+                    throw diagnostics.NUXT_FILES_CONFIG_SOURCE({
+                        reason: '$env entries must use static property keys.',
+                    })
+                }
+                if (!active.has(name)) edits.push({ start: entry.start, end: entry.end, text: '...{}' })
             }
         } else if (!active.has(key.slice(1))) {
             edits.push({ start: property.start, end: property.end, text: '...{}' })
