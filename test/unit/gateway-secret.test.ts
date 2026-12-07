@@ -15,3 +15,12 @@ test('runtime Gateway secret precedence is route, environment, then purpose deri
     await expect(resolveGatewaySecret(undefined, undefined, derive)).rejects.toBe(error)
     expect(await resolveGatewaySecret(undefined, undefined, derive)).toBe('recovered')
 })
+
+test('rejects blank route, environment, and derived gateway secrets', async () => {
+    const derive = vi.fn<() => Promise<string>>().mockResolvedValue('  derived  ')
+    expect(await resolveGatewaySecret('   ', '   ', derive)).toBe('derived')
+    expect(derive).toHaveBeenCalledTimes(1)
+    await expect(resolveGatewaySecret('   ', '', async () => '   ')).rejects.toThrow(
+        expect.objectContaining({ code: 'NUXT_FILES_GATEWAY_SECRET' }),
+    )
+})
