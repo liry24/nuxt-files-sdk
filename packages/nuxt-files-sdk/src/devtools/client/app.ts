@@ -84,7 +84,7 @@ const requestAccessToken = async (): Promise<AccessToken> => {
         // Nuxt DevTools v3 stores the token after its native authorization flow.
         const token = localStorage.getItem('__nuxt_dev_token__')
         if (!token) throw new Error('Authorize this browser in Nuxt DevTools, then refresh Files.')
-        const response = await fetch(FILES_TOKEN_PATH, { headers: { 'x-nuxt-devtools-token': token } })
+        const response = await fetch(FILES_TOKEN_PATH, { method: 'POST', headers: { 'x-nuxt-devtools-token': token } })
         if (!response.ok) throw new Error(`DevTools authentication failed (${response.status}).`)
         const value: unknown = await response.json()
         if (isAccessToken(value)) return value
