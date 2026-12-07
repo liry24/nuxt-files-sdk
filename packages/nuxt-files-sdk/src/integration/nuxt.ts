@@ -23,7 +23,7 @@ import {
     gatewaySource,
     normalizePath,
     prepareFilesIntegration,
-    registryOptionsSource,
+    configureRegistrySource,
     resolvedSource,
     runtimeFile,
 } from './shared'
@@ -188,21 +188,17 @@ export const setupNuxtFilesIntegration = async (
             : major === 3
               ? "import { useNitroHooks } from 'nitro/app'"
               : ''
-    const registry = template(
-        `nuxt-files-sdk/registry${mode}.mjs`,
-        () => `import config from ${JSON.stringify(resolved)}
-${prepared.providers.imports}
-import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
-${hooksImport}
-
-export const registry = configureFiles(config, ${registryOptionsSource({
+    const registry = template(`nuxt-files-sdk/registry${mode}.mjs`, () =>
+        configureRegistrySource({
+            resolved,
             providers: prepared.providers,
             environment: prepared.environment,
             dependencies: nuxt.options.dev ? latestDiagnostics : undefined,
+            hooksImport,
             callHook:
                 major === 2 ? 'useNitroApp().hooks.callHook' : major === 3 ? 'useNitroHooks().callHook' : undefined,
-        })})
-`,
+            exportPrefix: 'export const registry = ',
+        }),
     )
     // Explicit imports and server auto-imports share the registry's import graph. Reference the
     // registry binding: Nitro treats generated modules as side-effect free, so a bare import can be dropped.

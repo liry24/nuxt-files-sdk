@@ -196,6 +196,32 @@ export const registryOptionsSource = (options: {
   }
 }`
 }
+/** Shared generated module source that calls `configureFiles` for Nuxt and standalone Nitro. */
+export const configureRegistrySource = (options: {
+    resolved: string
+    providers: { imports: string; factories: string }
+    environment: unknown
+    dependencies?: DependencyDiagnostic[] | undefined
+    hooksImport?: string | undefined
+    callHook?: string | undefined
+    exportPrefix: string
+}): string => `import config from ${JSON.stringify(options.resolved)}
+${options.providers.imports}
+import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}${
+    options.hooksImport
+        ? `
+${options.hooksImport}`
+        : ''
+}
+
+${options.exportPrefix}configureFiles(config, ${registryOptionsSource({
+    providers: options.providers,
+    environment: options.environment,
+    dependencies: options.dependencies,
+    callHook: options.callHook,
+})})
+`
+
 /**
  * One Gateway route handler. Nuxt passes its native RequestEvent and derives a fallback secret
  * from appSecret; standalone Nitro adapts its event to the same public RequestEvent contract.
