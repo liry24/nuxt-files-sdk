@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { FilesConfig } from '../config'
 import { registerSdkAliases, resolveOwnedSdk, type PackageInfo } from '../integration/resolve'
 import { runtimeDiagnostics } from '../runtime/diagnostics'
-import { isObject, normalizeFilesConfig } from '../runtime/normalize'
+import { isObject, normalizeFilesConfig, type StorageEntry } from '../runtime/normalize'
 import { createFilesConfigEvaluator } from './evaluate'
 import { selectFilesEnvironment } from './merge'
 
@@ -17,6 +17,7 @@ export interface FilesConfigLoaderOptions {
     onSource?: ((filename: string) => void) | undefined
     onUnconfigured?: (() => void) | undefined
     sdk?: PackageInfo | undefined
+    onEntries?: ((entries: Map<string | undefined, StorageEntry>) => void) | undefined
 }
 
 /** Only a missing entry file is optional; imported files and other I/O failures remain errors. */
@@ -59,6 +60,7 @@ export const loadFilesConfig = async ({
     onSource,
     onUnconfigured,
     sdk: ownedSdk,
+    onEntries,
 }: FilesConfigLoaderOptions): Promise<FilesConfig | undefined> => {
     source ??= await readFilesConfigSource(configPath)
     if (source === undefined) {
@@ -88,7 +90,8 @@ export const loadFilesConfig = async ({
         onUnconfigured?.()
         return undefined
     }
-    normalizeFilesConfig(config)
+    const entries = normalizeFilesConfig(config)
+    onEntries?.(entries)
     // Storage is validated above; route validation follows during preparation.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     return config as unknown as FilesConfig

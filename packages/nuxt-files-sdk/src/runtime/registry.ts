@@ -263,30 +263,20 @@ export class FilesRegistry<const C extends FilesConfig = FilesConfig> {
             })
         }
         const resolvedPlugins = plugins
-        const onAction =
-            storage.hooks?.onAction || this.#hooks.onAction
-                ? (event: FilesActionEvent) =>
+        const bridge = <E>(
+            user?: (event: E) => void | Promise<void>,
+            runtime?: (event: E, storage?: string) => void | Promise<void>,
+        ) =>
+            user || runtime
+                ? (event: E) =>
                       runHooks(
-                          () => storage.hooks?.onAction?.(event),
-                          () => this.#hooks.onAction?.(event, name),
+                          () => user?.(event),
+                          () => runtime?.(event, name),
                       )
                 : undefined
-        const onError =
-            storage.hooks?.onError || this.#hooks.onError
-                ? (event: FilesErrorEvent) =>
-                      runHooks(
-                          () => storage.hooks?.onError?.(event),
-                          () => this.#hooks.onError?.(event, name),
-                      )
-                : undefined
-        const onRetry =
-            storage.hooks?.onRetry || this.#hooks.onRetry
-                ? (event: FilesRetryEvent) =>
-                      runHooks(
-                          () => storage.hooks?.onRetry?.(event),
-                          () => this.#hooks.onRetry?.(event, name),
-                      )
-                : undefined
+        const onAction = bridge(storage.hooks?.onAction, this.#hooks.onAction)
+        const onError = bridge(storage.hooks?.onError, this.#hooks.onError)
+        const onRetry = bridge(storage.hooks?.onRetry, this.#hooks.onRetry)
         const hooks =
             onAction || onError || onRetry
                 ? {
