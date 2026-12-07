@@ -65,6 +65,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const prepare = async () => {
         let unconfigured = false
         const result = await prepareFilesConfig({
+            sdk,
             configPath,
             environments: options.environments,
             alias: options.aliases(),
@@ -140,6 +141,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
     const adapterDependencies = new Map(
         prepared.adapters.map((adapter) => [adapter, subpathDependencies(sdk, `files-sdk/${adapter}`)]),
     )
+    const sdkImportDependencies = graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath))
     /** Requirements of the selected storages and SDK imports for a deployment preset. */
     const requirements = (preset?: string): DependencyRequirement[] => [
         ...[...prepared.entries.values()].flatMap((entry) =>
@@ -149,7 +151,7 @@ export const prepareFilesIntegration = async (options: FilesPipelineOptions) => 
                 typeof entry.storage.adapter === 'string' ? adapterDependencies.get(entry.storage.adapter)! : [],
             ),
         ),
-        ...graph.sdkImports.flatMap((subpath) => subpathDependencies(sdk, subpath)),
+        ...sdkImportDependencies,
     ]
     // An installed or replaced dependency re-runs preparation and its diagnostics.
     watcher?.add(
@@ -234,17 +236,24 @@ const gatewaySecret = async () => {
   )
   return resolvedSecret
 }
+const events = route.authorize ? new WeakMap() : undefined
 let sharedRouter
-const makeRouter = (event, secret) => createFilesRouter({
+const getRouter = (secret) => (sharedRouter ??= createFilesRouter({
   ...route,
   files: () => getFiles(${options.storage === undefined ? '' : JSON.stringify(options.storage)}),
   secret,
-  authorize: route.authorize && ((context) => route.authorize({ ...context, event })),
-})
+  authorize: route.authorize && ((context) => route.authorize({ ...context, event: events.get(context.req) })),
+}))
 const handle = async event => {${guard}
   const secret = await gatewaySecret()
-  const router = route.authorize ? makeRouter(event, secret) : (sharedRouter ??= makeRouter(event, secret))
-  return router.handle(event.req)
+  const router = getRouter(secret)
+  if (!events) return router.handle(event.req)
+  events.set(event.req, event)
+  try {
+    return await router.handle(event.req)
+  } finally {
+    events.delete(event.req)
+  }
 }
 ${
     nuxt

@@ -31,6 +31,7 @@ import { withFilesTask } from './terminal'
 
 /** Supply the module's configuration helper without evaluating any runtime resolver. */
 const injectConfigImports = async (source: string, filename?: string): Promise<{ code: string }> => {
+    if (!source.includes('defineFilesConfig')) return { code: source }
     const body = parseSync(filename ?? 'files.config.ts', source, { lang: 'ts' }).program.body
     const declaresHelper = (node: (typeof body)[number]): boolean =>
         node.type === 'ImportDeclaration'
@@ -67,7 +68,7 @@ export interface NuxtFilesIntegrationOptions {
 export const setupNuxtFilesIntegration = async (
     nuxt: Nuxt,
     options: NuxtFilesIntegrationOptions,
-): Promise<{ active: boolean; nitro: boolean }> => {
+): Promise<{ active: boolean; nitro: boolean; inputHashes?: Record<string, string> | undefined }> => {
     const logger = useLogger('nuxt-files-sdk')
     const terminal = useTerminal()
     const configPath = normalizePath(options.configPath)
@@ -158,11 +159,12 @@ export const setupNuxtFilesIntegration = async (
         typeof nitroOptions.preset === 'string'
             ? nitroOptions.preset
             : undefined
-    let latestDiagnostics = diagnoseDependencies(sdk, requirements(preset), preparationAliases(), [], searchRoots)
+    const initialRequirements = requirements(preset)
+    let latestDiagnostics = diagnoseDependencies(sdk, initialRequirements, preparationAliases(), [], searchRoots)
     // Native Nitro resolves environment presets and server aliases after module setup.
     // Report its requirements only after that resolution and compatibility alias registration.
     if (!major) await report(latestDiagnostics, previous)
-    else if (requirements(preset).length) {
+    else if (initialRequirements.length) {
         nuxt.hook('nitro:init', async (value) => {
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const native = value as { options: { preset: string; alias: Record<string, string> } }
@@ -292,10 +294,12 @@ declare global {
                 if (!values.some((entry) => 'path' in entry && entry.path === declarations.dst))
                     values.push({ path: declarations.dst })
             }
+            const typePaths = sdkTypePaths(sdk)
+            const runtimeTypes = [runtimeFile('../runtime.d.ts')]
             for (const config of [tsConfig, nodeTsConfig, sharedTsConfig, serverTsConfig]) {
                 ;(config.include ??= []).push(configPath)
-                Object.assign(((config.compilerOptions ??= {}).paths ??= {}), sdkTypePaths(sdk), {
-                    'nuxt-files-sdk/runtime': [runtimeFile('../runtime.d.ts')],
+                Object.assign(((config.compilerOptions ??= {}).paths ??= {}), typePaths, {
+                    'nuxt-files-sdk/runtime': runtimeTypes,
                 })
             }
         },
@@ -314,5 +318,5 @@ declare global {
         )
         addServerHandler({ route: route.path, handler: { nuxt: handler } })
     }
-    return { active: true, nitro: major !== 0 }
+    return { active: true, nitro: major !== 0, inputHashes: nuxt.options.dev ? inputHashes : undefined }
 }

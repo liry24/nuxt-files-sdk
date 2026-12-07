@@ -1,4 +1,4 @@
-import { watchFile, unwatchFile } from 'node:fs'
+import { unwatchFile, watchFile, type StatsListener } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 
 import { fileHash } from '../runtime/development'
@@ -14,7 +14,7 @@ export const watchFiles = (
     failed: (error: unknown) => void,
     initialHashes?: Record<string, string>,
 ) => {
-    const listeners = new Map<string, () => void>()
+    const listeners = new Map<string, StatsListener>()
     let timer: ReturnType<typeof setTimeout> | undefined
     let pending = false
     let running = false
@@ -47,7 +47,8 @@ export const watchFiles = (
             if (initialHashes && Object.hasOwn(initialHashes, path) && initialHashes[path] !== hash) {
                 schedule()
             }
-            const listener = () => {
+            const listener: StatsListener = (curr, prev) => {
+                if (curr.mtimeMs === prev.mtimeMs && curr.ctimeMs === prev.ctimeMs && curr.size === prev.size) return
                 const next = fileHash(path)
                 if (hash === next) return
                 hash = next

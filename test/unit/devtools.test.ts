@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from 'vite-plus/test'
 
 import { verifyFilesDevtoolsToken } from '../../packages/nuxt-files-sdk/src/devtools/auth'
 import { createFilesDevframe } from '../../packages/nuxt-files-sdk/src/devtools/devframe'
+import { isFilesDevtoolsDiagnostic } from '../../packages/nuxt-files-sdk/src/devtools/diagnostics'
 import {
     filesDevtoolsWriteEnabled,
     shouldEnableFilesDevtools,
@@ -159,4 +160,41 @@ describe('Nuxt DevTools integration', () => {
             })
         expect(context.messages.add).not.toHaveBeenCalled()
     })
+})
+
+test('validates optional hint/docs fields and bounds reported diagnostics in DevFrame', async () => {
+    expect(
+        isFilesDevtoolsDiagnostic({
+            code: 'NUXT_FILES_NOT_CONFIGURED',
+            level: 'warning',
+            message: 'ok',
+            docs: 123,
+        }),
+    ).toBe(false)
+    expect(
+        isFilesDevtoolsDiagnostic({
+            code: 'NUXT_FILES_NOT_CONFIGURED',
+            level: 'warning',
+            message: 'ok',
+            hint: 'valid',
+            docs: 'https://nuxt-files-sdk.liria.me/reference/error-codes',
+        }),
+    ).toBe(true)
+
+    const { context, diagnosticHandles, rpcDefinitions } = fakeDevtoolsContext()
+    await createFilesDevframe({
+        write: true,
+        maxUploadSize: 10,
+        tokenSecret: 'test-secret',
+        notifyFailure: (message) => context.messages.add(message),
+    }).setup(context as never)
+    const report = rpcDefinitions.find(({ name }) => name === 'report-diagnostics')?.handler
+    report?.(
+        Array.from({ length: 250 }, (_, index) => ({
+            code: 'NUXT_FILES_NOT_CONFIGURED',
+            level: 'warning',
+            message: `msg-${index}`,
+        })),
+    )
+    expect(diagnosticHandles.get('NUXT_FILES_NOT_CONFIGURED')).toHaveBeenCalledTimes(200)
 })

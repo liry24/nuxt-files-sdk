@@ -229,34 +229,37 @@ export const setupNitroFilesIntegration = async (
     const resolvedPath = generated(`resolved${mode}.mjs`)
     const selectedPath = generated(`selected${mode}.ts`)
     const routePaths = routes.map((_, index) => generated(`gateway-${index}${mode}.mjs`))
+    const typePaths = sdkTypePaths(sdk)
     const writeTypes = async (): Promise<void> => {
         await mkdir(directory, { recursive: true })
-        await writeFile(typesPath, storageTypes(configPath, major, dirname(typesPath)))
-        await writeFile(
-            resolve(directory, 'tsconfig.json'),
-            JSON.stringify({ compilerOptions: { paths: sdkTypePaths(sdk) }, include: [typesPath] }, null, 2),
-        )
+        await Promise.all([
+            writeFile(typesPath, storageTypes(configPath, major, dirname(typesPath))),
+            writeFile(
+                resolve(directory, 'tsconfig.json'),
+                JSON.stringify({ compilerOptions: { paths: typePaths }, include: [typesPath] }, null, 2),
+            ),
+        ])
     }
     const writeRuntime = async (): Promise<void> => {
         await mkdir(directory, { recursive: true })
-        await writeFile(selectedPath, prepared.source)
-        await writeFile(resolvedPath, resolvedSource(selectedPath, options.environments))
-        await writeFile(
-            pluginPath,
-            `import config from ${JSON.stringify(resolvedPath)}
+        await Promise.all([
+            writeFile(selectedPath, prepared.source),
+            writeFile(resolvedPath, resolvedSource(selectedPath, options.environments)),
+            writeFile(
+                pluginPath,
+                `import config from ${JSON.stringify(resolvedPath)}
 ${providers.imports}
 import { configureFiles } from ${JSON.stringify(runtimeFile('../runtime/internal.js'))}
 
 export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
-                providers,
-                environment,
-                dependencies: development ? dependencies : undefined,
-                callHook: 'nitroApp.hooks.callHook',
-            })})
+                    providers,
+                    environment,
+                    dependencies: development ? dependencies : undefined,
+                    callHook: 'nitroApp.hooks.callHook',
+                })})
 `,
-        )
-        await Promise.all(
-            routes.map((route, index) =>
+            ),
+            ...routes.map((route, index) =>
                 writeFile(
                     routePaths[index]!,
                     gatewaySource({
@@ -269,17 +272,15 @@ export default (nitroApp) => configureFiles(config, ${registryOptionsSource({
                     }),
                 ),
             ),
-        )
+        ])
     }
-    await writeTypes()
-    await writeRuntime()
+    await Promise.all([writeTypes(), writeRuntime()])
     // Nuxt-style hosts may clear the build directory before type generation.
     nitro.hooks.hook('types:extend', async (types) => {
-        await writeTypes()
-        await writeRuntime()
+        await Promise.all([writeTypes(), writeRuntime()])
         const tsConfig = (types.tsConfig ??= {})
         ;(tsConfig.include ??= []).push(typesPath)
-        Object.assign(((tsConfig.compilerOptions ??= {}).paths ??= {}), sdkTypePaths(sdk))
+        Object.assign(((tsConfig.compilerOptions ??= {}).paths ??= {}), typePaths)
     })
     const addons = nitro.unimport?.getInternalContext().addons
     if (addons && !addons.some((addon) => addon.name === 'nuxt-files-sdk-jsdoc')) {

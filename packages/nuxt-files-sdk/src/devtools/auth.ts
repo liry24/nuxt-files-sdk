@@ -18,8 +18,24 @@ const decodeBase64Url = (value: string): ArrayBuffer => {
     for (let index = 0; index < decoded.length; index += 1) bytes[index] = decoded.charCodeAt(index)
     return bytes.buffer
 }
-const key = (secret: string): Promise<CryptoKey> =>
-    crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+const maxKeyCacheEntries = 16
+const keyCache = new Map<string, Promise<CryptoKey>>()
+const key = (secret: string): Promise<CryptoKey> => {
+    const cached = keyCache.get(secret)
+    if (cached) return cached
+    if (keyCache.size >= maxKeyCacheEntries) {
+        const oldest = keyCache.keys().next().value
+        if (oldest !== undefined) keyCache.delete(oldest)
+    }
+    const imported = crypto.subtle
+        .importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+        .catch((error: unknown) => {
+            keyCache.delete(secret)
+            throw error
+        })
+    keyCache.set(secret, imported)
+    return imported
+}
 
 export const createFilesDevtoolsToken = async (secret: string, now = Date.now()): Promise<FilesDevtoolsToken> => {
     const expiresAt = now + FILES_DEVTOOLS_TOKEN_TTL
@@ -67,4 +83,31 @@ export const authorizeFilesDevtoolsRequest = async (
     return authorization?.startsWith('Bearer ')
         ? verifyFilesDevtoolsToken(authorization.slice('Bearer '.length), secret)
         : false
+}
+
+type OriginHeaders =
+    | Headers
+    | {
+          [key: string]: unknown
+          get?: ((name: string) => string | null | undefined) | undefined
+      }
+
+const readHeader = (headers: OriginHeaders, name: string): string | undefined => {
+    if (headers instanceof Headers) return headers.get(name) ?? undefined
+    const value = headers.get?.(name) ?? headers[name]
+    return Array.isArray(value)
+        ? typeof value[0] === 'string'
+            ? value[0]
+            : undefined
+        : typeof value === 'string'
+          ? value
+          : undefined
+}
+
+export const isAllowedDevtoolsOrigin = (headers: OriginHeaders, expectedOrigin?: string): boolean => {
+    const fetchSite = readHeader(headers, 'sec-fetch-site')
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false
+    const origin = readHeader(headers, 'origin')
+    if (origin && expectedOrigin && origin !== expectedOrigin) return false
+    return true
 }
