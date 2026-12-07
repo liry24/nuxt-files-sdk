@@ -19,7 +19,7 @@ export const stopNitroDevReloadOnClose = (instance: unknown): void => {
     const removeHook = hooks.removeHook.bind(hooks)
     hooks.hook('close', () =>
         callHookWith((callbacks) => {
-            for (const callback of callbacks) removeHook('dev:reload', callback)
+            for (const callback of callbacks.slice()) removeHook('dev:reload', callback)
         }, 'dev:reload'),
     )
 }
